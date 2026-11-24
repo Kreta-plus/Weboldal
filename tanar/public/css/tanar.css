@@ -33,9 +33,11 @@ details.card[open] > summary::before { transform: rotate(90deg); }
 .gb-head { font-size: .75rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: 8px 0; }
 .gb-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .gb .chips { gap: 5px; }
-.gb .gr[data-g] { border: 0; cursor: pointer; font: inherit; font-family: var(--font-display); font-weight: 700; }
+/* minden jegy hátterének ugyanaz a mérete: fix szélesség, a súly a sarokba úszik, nem tolja szét */
+.gb .gr[data-g] { flex: none; width: 42px; min-width: 0; height: 36px; padding: 0; border: 0; cursor: pointer; font: inherit; font-family: var(--font-display); font-weight: 700; font-size: 1.125rem; line-height: 1; }
+.gb .gr[data-g] sup { right: 3px; top: 2px; line-height: 1; }
 .gb .gr[data-g]:hover { outline: 2px solid var(--text); outline-offset: 1px; }
-.gb-avg { justify-self: start; }
+.gb-avg { justify-self: start; width: 58px; min-width: 0; padding: 0; }
 .gb-in { width: 52px; height: 40px; padding: 0; text-align: center; font-family: var(--font-display); font-weight: 700; font-size: 1.25rem; }
 .gb-in.g1, .gb-in.g2, .gb-in.g3, .gb-in.g4, .gb-in.g5 { color: var(--ink); box-shadow: none; }
 .gb-in.g1 { background: var(--g1); } .gb-in.g2 { background: var(--g2); } .gb-in.g3 { background: var(--g3); } .gb-in.g4 { background: var(--g4); } .gb-in.g5 { background: var(--g5); }

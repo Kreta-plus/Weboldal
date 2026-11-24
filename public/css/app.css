@@ -259,6 +259,8 @@ html[data-theme="light"] .item { background: var(--surface2); }
 }
 .gr.g5 { background: var(--g5); } .gr.g4 { background: var(--g4); } .gr.g3 { background: var(--g3); }
 .gr.g2 { background: var(--g2); } .gr.g1 { background: var(--g1); }
+/* a .g2/.g3/.g4 jegyszín ugyanaz a név, mint a rács oszlopszáma: itt ne bontsa oszlopokra a jegyet */
+.gr.g2, .gr.g3, .gr.g4 { grid-template-columns: auto; }
 .gr.gt { background: var(--surface2); color: var(--text); font-family: var(--font); font-size: .75rem; }
 /* félévi / év végi jegy: kör alakú, gyűrűvel */
 .gr.term { border-radius: 50%; min-width: 40px; height: 40px; padding: 0; box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--text); }
