@@ -1,8 +1,22 @@
 // Mulasztás: a nap órái; egy órát kiválasztva az óra oldala (lesson.js) nyílik meg.
 import { get } from "../api.js";
-import { group, can, lessonsBetween } from "../state.js";
-import { esc, day, todayIso, fmtDate, DAYS, subjColor, relDay } from "../util.js";
+import { group, can, lessonsBetween, prevTopic } from "../state.js";
+import { esc, day, todayIso, fmtDate, DAYS, subjColor, relDay, toast } from "../util.js";
 import { runOp, writeNote } from "../ops.js";
+
+// „Előző óra témája” gomb: a csoport előző naplózott órájának témáját írja a mezőbe (felülírja, amit addig beírt)
+export async function fillPrevTopic(btn, input, gid, date, nr, onFill) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Keresés…";
+  try {
+    const p = await prevTopic(gid, date, nr);
+    if (!p) { toast("Az elmúlt 6 hétben nincs témával naplózott órája ennek a csoportnak"); return; }
+    input.value = p.topic; onFill?.(p.topic);
+    input.focus();
+    toast(`Beírva az előző óra témája (${fmtDate(day(p.date))}, ${p.nr}. óra)`);
+  } catch (e) { toast("Nem sikerült betölteni: " + e.message); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
 
 let pickDate = todayIso();
 
@@ -41,8 +55,9 @@ export async function roster(root, lessonId, { embedded = false, onSaved } = {})
         <div class="sub">${relDay(day(date))}, ${fmtDate(day(date))} · ${l.nr}. óra (${l.start}–${l.end}) · ${esc(l.room)} · ${l.recorded ? "<b>naplózva</b>" : "még nincs naplózva"}</div></div>
       <div class="row"><a class="btn" href="#attendance">← Órák</a><a class="btn" href="#gradebook/${gid}">📘 Jegyek</a></div></div>`}
       ${future ? `<div class="card empty">Ez az óra még nem kezdődött el, csak utána naplózható.</div>` : `
-      ${combined ? `<div class="card" style="margin-bottom:var(--gap)"><label class="f">📒 Az óra témája (haladási napló)
-          <input class="input" id="tp" maxlength="200" placeholder="pl. Másodfokú egyenletek: gyakorlás" value="${esc(topic)}"></label></div>` : ""}
+      ${combined ? `<div class="card" style="margin-bottom:var(--gap)"><div class="f"><label for="tp">📒 Az óra témája (haladási napló)</label>
+          <div class="row tp-row"><input class="input grow" id="tp" maxlength="200" placeholder="pl. Másodfokú egyenletek: gyakorlás" value="${esc(topic)}">
+            ${editable ? `<button class="btn" id="tp-prev" type="button" title="Az előző óra témáját írja a mezőbe">↺ Előző óra témája</button>` : ""}</div></div></div>` : ""}
       <div class="card"><div class="row wrap spread" style="margin-bottom:12px">
           <div class="row wrap" style="gap:6px"><span class="chip ok">${d.students.length - ab - la} jelen</span><span class="chip bad">${ab} hiányzik</span><span class="chip warn">${la} késik</span>${writeNote()}</div>
           ${editable ? `<button class="btn sm" id="all">Mindenki jelen</button>` : ""}</div>
@@ -64,6 +79,8 @@ export async function roster(root, lessonId, { embedded = false, onSaved } = {})
     });
     const tp = root.querySelector("#tp");
     if (tp) tp.oninput = () => (topic = tp.value);
+    const tpPrev = root.querySelector("#tp-prev");
+    if (tpPrev) tpPrev.onclick = () => fillPrevTopic(tpPrev, tp, gid, date, +nr, (v) => (topic = v));
     const all = root.querySelector("#all");
     if (all) all.onclick = () => { Object.keys(marks).forEach((k) => (marks[k] = null)); draw(); };
     const save = root.querySelector("#save");

@@ -13,6 +13,7 @@ DEFAULTS = {"theme": "dark", "palette": "desk", "accent": "#ffe14d", "radius": 1
             "confirmBulk": True}
 THEMES = ("dark", "amoled", "light", "auto")
 PALETTES = ("desk", "ocean", "forest", "grape", "rose", "slate", "midnight", "sunset", "teal", "sand", "ice", "neon")
+DASH_BLOCKS = ("kpi", "today", "todo", "tests", "homework", "risk", "log")  # a kezdőlap blokkjai (public/js/views/dashboard.js)
 VIEWS = ("dashboard", "timetable", "gradebook", "attendance", "journal", "homework", "notes", "tests", "classes", "log", "settings")
 
 
@@ -34,6 +35,14 @@ def sanitize(p):
         out["startView"] = p["startView"]
     if isinstance(p.get("confirmBulk"), bool):
         out["confirmBulk"] = p["confirmBulk"]
+    if isinstance(p.get("dashBlocks"), list):  # kezdőlap: a blokkok sorrendje és láthatósága, ismeretlen/dupla elem nélkül
+        seen, blocks = set(), []
+        for b in p["dashBlocks"][:50]:
+            if isinstance(b, dict) and b.get("id") in DASH_BLOCKS and b["id"] not in seen:
+                seen.add(b["id"])
+                blocks.append({"id": b["id"], "on": b.get("on") is not False})
+        if blocks:
+            out["dashBlocks"] = blocks
     return out
 
 

@@ -56,6 +56,20 @@ export async function loadOverview() {
 
 export const lessonsBetween = (from, to) => get(`/api/t/lessons?from=${U.iso(from)}&to=${U.iso(to)}`);
 
+// Ugyanennek a csoportnak a legutóbbi, témával naplózott órája ez előtt (a haladási napló folytatásához).
+// Előbb két hetet néz vissza, és csak ha ott nincs, akkor messzebb, hogy a KRÉTA-t ne terhelje fölöslegesen.
+export async function prevTopic(groupId, date, nr) {
+  const end = U.day(date);
+  // [mettől, meddig] napban az óra napjához képest; az első kör az óra napját is nézi (korábbi óra aznap)
+  for (const [back, upto] of [[14, 0], [42, 15]]) {
+    const hit = (await lessonsBetween(U.addDays(end, -back), U.addDays(end, -upto)))
+      .filter((l) => l.groupId === groupId && l.topic && !l.cancelled && (l.date < date || (l.date === date && l.nr < nr)))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.nr - b.nr).pop();
+    if (hit) return hit;
+  }
+  return null;
+}
+
 // ---------- beállítások ----------
 let timer, rev = 0;
 export function savePrefs(patch, { silent = true } = {}) {
