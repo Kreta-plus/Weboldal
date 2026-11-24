@@ -41,8 +41,13 @@ DEFAULTS = {
     "devMode": False,         # developer mód
     "devFillLessons": False,  # fejlesztői: ha holnap nincs óra, véletlen órákkal tölti fel
     "devFillTimetable": False,  # fejlesztői: az üres tanítási napokat teszt órákkal tölti fel az órarendben
-    "widgets": ["avg", "next", "grades", "homework", "tests", "absences", "trend", "subjects"],
+    # a kezdőlap blokkjai: a lista sorrendje a megjelenés sorrendje, ami nincs benne, az rejtett
+    "widgets": ["quip", "avg", "next", "grades", "homework", "tests", "trend", "subjects", "absences"],
+    "widgetSizes": {},        # blokk -> szélesség: s (1/3) | m (1/2) | l (2/3) | f (teljes); ami hiányzik, az alapméretű
+    "layoutV": 1,             # a kezdőlap-elrendezés változata (régi beállítások átalakításához)
 }
+
+WIDGET_SIZES = {"s", "m", "l", "f"}
 
 THEMES = {"auto", "dark", "light", "amoled"}
 PALETTES = {"desk", "ocean", "forest", "grape", "rose", "slate", "midnight", "sunset", "teal", "sand", "ice", "neon"}
@@ -148,14 +153,20 @@ def sanitize(d):
     pa = d.get("packAll")
     out["packAll"] = [_str(x, 60) for x in pa[:40] if isinstance(x, str) and x.strip()] if isinstance(pa, list) else []
     out["packLayout"] = d.get("packLayout") if d.get("packLayout") in {"list", "grid", "check", "strip"} else "list"
-    out["funnyQuips"] = bool(d.get("funnyQuips", True))
     out["goodStudent"] = bool(d.get("goodStudent", False))
     out["devMode"] = bool(d.get("devMode", False))
     out["devFillLessons"] = out["devMode"] and bool(d.get("devFillLessons", False))
     out["devFillTimetable"] = out["devMode"] and bool(d.get("devFillTimetable", False))
     w = d.get("widgets")
     allowed = set(DEFAULTS["widgets"])
-    out["widgets"] = [x for x in w if x in allowed] if isinstance(w, list) else DEFAULTS["widgets"]
+    widgets = list(dict.fromkeys(x for x in w if x in allowed)) if isinstance(w, list) else list(DEFAULTS["widgets"])
+    # régi beállítások: a vicces szöveg külön kapcsoló volt, most a kezdőlap egyik blokkja (alapból legfelül)
+    if isinstance(w, list) and "layoutV" not in d and d.get("funnyQuips", True) and "quip" not in widgets:
+        widgets.insert(0, "quip")
+    out["widgets"] = widgets
+    out["funnyQuips"] = "quip" in widgets
+    ws = d.get("widgetSizes")
+    out["widgetSizes"] = {k: v for k, v in ws.items() if k in allowed and v in WIDGET_SIZES} if isinstance(ws, dict) else {}
     return out
 
 

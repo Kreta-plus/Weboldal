@@ -10,7 +10,7 @@ const BG_STYLES = [["flat", "Egyszínű"], ["glow", "Ragyogás"], ["dots", "Pöt
 const CARD_STYLES = [["fill", "Kitöltött"], ["outline", "Keretes"], ["glass", "Üveg"]];
 // az oldalváltás mintája: két kitalált oldal, ezek között vált
 const TR_PAGES = [`<b>📘 Jegyek</b><i></i><i></i><i></i>`, `<b>🗓️ Órarend</b><span class="tr-cols"><i></i><i></i><i></i><i></i></span>`];
-const WIDGETS = { avg: "Összesítő számok", next: "Mai órák", grades: "Friss jegyek", homework: "Házik", tests: "Számonkérések", absences: "Hiányzások", trend: "Átlag-diagram", subjects: "Tantárgyi átlagok" };
+const WIDGETS = { quip: "Vicces szöveg (holnapi órák)", avg: "Összesítő számok", next: "Mai órák", grades: "Friss jegyek", homework: "Házik", tests: "Számonkérések", absences: "Hiányzások", trend: "Átlag-diagram", subjects: "Tantárgyi átlagok" };
 const CSS_PRESETS = {
   "Üveg": ".card{backdrop-filter:blur(12px);background:color-mix(in srgb,var(--surface) 65%,transparent)}",
   "Éles sarkok": ":root{--radius:4px}.btn,.input,.item,.les{border-radius:4px}",
@@ -114,8 +114,7 @@ export async function render(root) {
 
     ${sec("home", `<h3>Kezdőlap</h3>
       ${row("Kezdőoldal", "Ez nyílik meg, amikor belépsz.", `<select class="input" id="sv">${[["dashboard", "Kezdőlap"], ["grades", "Jegyek"], ["stats", "Statisztikák"], ["timetable", "Órarend"], ["homework", "Házi"]].map(([k, l]) => `<option value="${k}" ${p.startView === k ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
-      ${row("Vicces szöveg", "Egy mondat a holnapi órák alapján a Kezdőlap tetején.", toggle("fq", p.funnyQuips !== false))}
-      ${row("A Kezdőlapon látszik", "Kapcsold ki, amire nincs szükséged.", `<div class="set-list">${Object.entries(WIDGETS).map(([k, l]) => `<label class="switch"><input type="checkbox" class="wg" data-k="${k}" ${p.widgets.includes(k) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>`, true)}`)}
+      ${row("A Kezdőlapon látszik", "Kapcsold ki, amire nincs szükséged. A blokkok helyét és szélességét a Kezdőlapon az <a href='#dashboard'>✏️ Elrendezés</a> gombbal állíthatod.", `<div class="set-list">${Object.entries(WIDGETS).map(([k, l]) => `<label class="switch"><input type="checkbox" class="wg" data-k="${k}" ${p.widgets.includes(k) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>`, true)}`)}
 
     ${sec("grades", `<h3>Jegyek és átlag</h3>
       ${row("Súlyozott átlag", "A KRÉTA súlyai szerint számol (pl. a témazáró 200%).", toggle("wt", p.weighted !== false))}
@@ -198,7 +197,6 @@ export async function render(root) {
   trms.oninput = (e) => { const v = parseInt(e.target.value); root.querySelector("#trv").textContent = v + " ms"; savePrefs({ transitionMs: v }); };
   trms.onchange = trPlay;
   root.querySelector("#sv").onchange = (e) => savePrefs({ startView: e.target.value });
-  root.querySelector("#fq").onchange = (e) => savePrefs({ funnyQuips: e.target.checked });
   root.querySelector("#wt").onchange = (e) => savePrefs({ weighted: e.target.checked });
   root.querySelector("#gs").onchange = (e) => {
     if (!e.target.checked) { savePrefs({ goodStudent: false }); return; }
@@ -229,7 +227,11 @@ export async function render(root) {
   });
   root.querySelector("#devhwclr")?.addEventListener("click", () => { savePrefs({ myHomework: (p.myHomework || []).filter((h) => !h.text.startsWith("[teszt]")) }); toast("Teszt házik törölve"); });
   root.querySelector("#ta").onchange = (e) => savePrefs({ targetAvg: parseFloat(e.target.value) || 4.5 });
-  root.querySelectorAll(".wg").forEach((c) => (c.onchange = () => savePrefs({ widgets: [...root.querySelectorAll(".wg:checked")].map((x) => x.dataset.k) })));
+  // a kezdőlapon beállított sorrend megmarad: kikapcsolva kiesik, bekapcsolva a végére kerül
+  root.querySelectorAll(".wg").forEach((c) => (c.onchange = () => {
+    const w = (ST.prefs.widgets || []).filter((k) => k !== c.dataset.k);
+    savePrefs({ widgets: c.checked ? [...w, c.dataset.k] : w });
+  }));
   root.querySelectorAll(".hs").forEach((c) => (c.onchange = () => savePrefs({ hiddenSubjects: [...root.querySelectorAll(".hs:checked")].map((x) => x.dataset.s) })));
   const css = root.querySelector("#css");
   css.oninput = () => savePrefs({ customCss: css.value });
