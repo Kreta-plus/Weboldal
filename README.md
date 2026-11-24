@@ -1,4 +1,4 @@
-# ZsírKréta
+# Fecnify
 
     pip install -r requirements.txt
     python run.py      # http://localhost:3000

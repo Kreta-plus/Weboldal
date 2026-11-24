@@ -16,7 +16,7 @@ export function renderLogin(root, onDone, { back } = {}) {
   if (site.announcement) notes.push([site.announcementLevel || "info", "📢", linkify(site.announcement)]);
   const notice = notes.map(([lvl, ic, html]) => `<div class="announce ${esc(lvl)}"><span class="announce-ic" aria-hidden="true">${ic}</span><div class="grow">${html}</div></div>`).join("");
   root.innerHTML = `<div class="login-wrap"><div class="card login">
-    <div class="hero"><img class="logo" src="/img/logo.svg" alt=""><h1>ZsírKréta</h1><div class="muted">Jegyek, órarend, statisztikák, a saját neveiddel.</div></div>
+    <div class="hero"><img class="logo" src="/img/logo.svg" alt=""><h1>Fecnify</h1><div class="muted">Jegyek, órarend, statisztikák, a saját neveiddel.</div></div>
     ${notice}
     <div class="login-opts">
       <label class="keep-row"><span>A belépés lejár:</span>

@@ -1,4 +1,4 @@
-"""ZsírKréta – tanári verzió, indítófájl.
+"""Fecnify – tanári verzió, indítófájl.
 
     pip install -r ../requirements.txt
     python run.py

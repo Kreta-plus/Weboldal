@@ -1,4 +1,4 @@
-# ZsírKréta – tanári verzió
+# Fecnify – tanári verzió
 
     pip install -r ../requirements.txt
     python run.py      # http://localhost:3100

@@ -1,4 +1,4 @@
-"""ZsírKréta indítófájl.
+"""Fecnify indítófájl.
 
     pip install -r requirements.txt
     python run.py

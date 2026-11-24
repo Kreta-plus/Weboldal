@@ -36,7 +36,7 @@ def send(embed):
     embed.setdefault("timestamp", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     if GLITCHTIP_ENV != "production":  # a fejlesztés közbeni próbák jól elkülönüljenek
         embed.setdefault("footer", {"text": f"🧪 Próba ({GLITCHTIP_ENV})"})
-    body = {"username": "ZsírKréta", "embeds": [embed], "allowed_mentions": {"parse": []}}
+    body = {"username": "Fecnify", "embeds": [embed], "allowed_mentions": {"parse": []}}
     try:
         r = requests.post(DISCORD_WEBHOOK, json=body, timeout=6)
     except requests.RequestException as e:  # a hibaszövegben a webhook címe is benne lenne, ezért csak a típusát írjuk ki

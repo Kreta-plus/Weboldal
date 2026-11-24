@@ -53,7 +53,7 @@ function shell() {
   arg = VIEWS[h] ? a : "";
   const link = (k, cls = "") => { const [l, ic] = VIEWS[k]; return `<a data-v="${k}" href="#${k}" class="${cls}"><span class="ic">${ic}</span>${l}</a>`; };
   const bugBtn = feedbackOn() ? `<button class="bug-btn" data-bug><span class="ic">📣</span>Hiba / ötlet</button>` : "";
-  app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="/img/logo.svg" alt=""><span class="brand-t">ZsírKréta<small class="brand-sub">tanári</small></span></div>
+  app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="/img/logo.svg" alt=""><span class="brand-t">Fecnify<small class="brand-sub">tanári</small></span></div>
     <nav class="side-nav" aria-label="Menü">${link("dashboard")}
       ${GROUPS.map(([id, title, keys]) => `<div class="grp ${closedGroups().has(id) ? "" : "open"}" data-g="${id}">
         <button class="grp-h" aria-expanded="${!closedGroups().has(id)}"><span>${title}</span><span class="chev" aria-hidden="true">›</span></button>

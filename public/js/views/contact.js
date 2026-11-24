@@ -5,7 +5,7 @@ import { S } from "../state.js";
 
 // Kapcsolatok: a Discord-szerver (élő létszámmal) és üzenet a csapatnak
 export function render(root) {
-  root.innerHTML = `<div class="topbar"><div><h1>Kapcsolatok</h1><div class="sub">Itt éred el a fejlesztőket és a többi ZsírKréta-használót.</div></div></div>
+  root.innerHTML = `<div class="topbar"><div><h1>Kapcsolatok</h1><div class="sub">Itt éred el a fejlesztőket és a többi Fecnify-használót.</div></div></div>
   <div class="grid g2 contact">
     <section class="card dc">
       <div class="dc-head"><span class="dc-icon" aria-hidden="true">💬</span><div><h3>Discord</h3><div class="small muted" id="dcstat">Betöltés…</div></div></div>

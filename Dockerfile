@@ -1,4 +1,4 @@
-# ZsírKréta konténerek: egy Dockerfile, két kép
+# Fecnify konténerek: egy Dockerfile, két kép
 #   diák:  docker build -t zsirkreta .                       (alapértelmezett)
 #   tanár: docker build --target tanar -t zsirkreta-tanar .
 # Indítás: docker compose up -d (diák), docker compose up -d tanar (tanár), lásd docker-compose.yml

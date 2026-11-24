@@ -13,7 +13,7 @@ export async function renderLogin(root, onDone) {
   try { info = await get("/api/auth/info"); } catch {}
   setFeedbackKinds(info.feedback);
   root.innerHTML = `<div class="login-wrap"><div class="card login">
-    <div class="hero"><img class="logo" src="/img/logo.svg" alt=""><h1>ZsírKréta</h1><div class="muted">Tanári felület: órarend, jegyek, mulasztások, házi feladatok egy helyen.</div></div>
+    <div class="hero"><img class="logo" src="/img/logo.svg" alt=""><h1>Fecnify</h1><div class="muted">Tanári felület: órarend, jegyek, mulasztások, házi feladatok egy helyen.</div></div>
     <div class="login-opts">
       <label class="keep-row"><span>A belépés lejár:</span>
         <select class="input" id="keep" aria-label="A belépés lejárata">${KEEP.map(([k, l]) => `<option value="${k}" ${k === lastKeep() ? "selected" : ""}>${l}</option>`).join("")}</select></label>

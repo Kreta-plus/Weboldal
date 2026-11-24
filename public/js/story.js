@@ -147,14 +147,14 @@ function brand(c, P, size, inline = false) {
   const ns = Math.round(size * (inline ? 0.46 : 0.4));
   if (inline) return { h: size, draw(y) {
     font(c, ns, 700, DISPLAY);
-    const x = P.align === "left" ? M : (W - size - 22 - c.measureText("ZsírKréta").width) / 2;
+    const x = P.align === "left" ? M : (W - size - 22 - c.measureText("Fecnify").width) / 2;
     drawLogo(c, x, y, size, P.logoDark);
-    c.textAlign = "left"; c.fillStyle = P.col.text; c.fillText("ZsírKréta", x + size + 22, y + size / 2 + 2);
+    c.textAlign = "left"; c.fillStyle = P.col.text; c.fillText("Fecnify", x + size + 22, y + size / 2 + 2);
   } };
   return { h: size + 16 + ns, draw(y) {
     drawLogo(c, P.align === "left" ? M : W / 2 - size / 2, y, size, P.logoDark);
     font(c, ns, 700, DISPLAY); c.textAlign = P.align; c.fillStyle = P.col.text;
-    c.fillText("ZsírKréta", ax(P), y + size + 16 + ns / 2);
+    c.fillText("Fecnify", ax(P), y + size + 16 + ns / 2);
   } };
 }
 function text(c, P, str, size, { weight = 600, family = FONT, color = P.col.sub, lines = 2, lh = 1.25 } = {}) {
@@ -349,7 +349,7 @@ export function drawStory(canvas, o, scale = 1) {
 export function openStory() {
   const data = collect();
   if (!data.count) return alert("Még nincs jegy, amiből képet lehetne csinálni.");
-  const o = { ...loadOpts(), footer: "Próbáld ki te is: ZsírKréta", ...data };
+  const o = { ...loadOpts(), footer: "Próbáld ki te is: Fecnify", ...data };
   const picked = new Set(data.items.filter((i) => i.on).map((i) => i.k));
   let useName = false;
   const defTitle = () => (useName ? `${shownName()} ezzel büszkélkedhet` : "Erre vagyok büszke");
@@ -412,7 +412,7 @@ export function openStory() {
   const blob = () => new Promise((res) => cv.toBlob(res, "image/png"));
   $("#st-dl").onclick = async () => {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(await blob()); a.download = "zsirkreta-story.png"; a.click();
+    a.href = URL.createObjectURL(await blob()); a.download = "fecnify-story.png"; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
   const sh = $("#st-sh");
@@ -420,8 +420,8 @@ export function openStory() {
   if (canShareFiles()) {
     sh.hidden = false;
     sh.onclick = async () => {
-      const f = new File([await blob()], "zsirkreta-story.png", { type: "image/png" });
-      try { await navigator.share({ files: [f], title: "ZsírKréta" }); } catch {}
+      const f = new File([await blob()], "fecnify-story.png", { type: "image/png" });
+      try { await navigator.share({ files: [f], title: "Fecnify" }); } catch {}
     };
   }
   draw();
