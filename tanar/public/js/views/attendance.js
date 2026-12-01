@@ -47,7 +47,7 @@ export async function roster(root, lessonId, { embedded = false, onSaved } = {})
   const marks = Object.fromEntries(d.students.map((s) => [s.id, s.mark ? { kind: s.mark.kind, minutes: s.mark.minutes || 5 } : null]));
   const combined = can("lesson.log"), editable = (combined || can("absence.record")) && !future;
   pickDate = date;
-  let topic = l.topic || "";
+  let topic = l.topic || "", hint = "";
 
   const draw = () => {
     const ab = Object.values(marks).filter((m) => m?.kind === "absent").length, la = Object.values(marks).filter((m) => m?.kind === "late").length;
@@ -57,7 +57,8 @@ export async function roster(root, lessonId, { embedded = false, onSaved } = {})
       ${future ? `<div class="card empty">Ez az óra még nem kezdődött el, csak utána naplózható.</div>` : `
       ${combined ? `<div class="card" style="margin-bottom:var(--gap)"><div class="f"><label for="tp">📒 Az óra témája (haladási napló)</label>
           <div class="row tp-row"><input class="input grow" id="tp" maxlength="200" placeholder="pl. Másodfokú egyenletek: gyakorlás" value="${esc(topic)}">
-            ${editable ? `<button class="btn" id="tp-prev" type="button" title="Az előző óra témáját írja a mezőbe">↺ Előző óra témája</button>` : ""}</div></div></div>` : ""}
+            ${editable ? `<button class="btn" id="tp-prev" type="button" title="Az előző óra témáját írja a mezőbe">↺ Előző óra témája</button>` : ""}</div>
+          ${hint ? `<div class="small muted" id="tp-hint">${esc(hint)}</div>` : ""}</div></div>` : ""}
       <div class="card"><div class="row wrap spread" style="margin-bottom:12px">
           <div class="row wrap" style="gap:6px"><span class="chip ok">${d.students.length - ab - la} jelen</span><span class="chip bad">${ab} hiányzik</span><span class="chip warn">${la} késik</span>${writeNote()}</div>
           ${editable ? `<button class="btn sm" id="all">Mindenki jelen</button>` : ""}</div>
@@ -78,9 +79,9 @@ export async function roster(root, lessonId, { embedded = false, onSaved } = {})
       if (mi) mi.onchange = () => (marks[sid].minutes = Math.max(1, Math.min(45, +mi.value || 1)));
     });
     const tp = root.querySelector("#tp");
-    if (tp) tp.oninput = () => (topic = tp.value);
+    if (tp) tp.oninput = () => { topic = tp.value; hint = ""; root.querySelector("#tp-hint")?.remove(); };
     const tpPrev = root.querySelector("#tp-prev");
-    if (tpPrev) tpPrev.onclick = () => fillPrevTopic(tpPrev, tp, gid, date, +nr, (v) => (topic = v));
+    if (tpPrev) tpPrev.onclick = () => fillPrevTopic(tpPrev, tp, gid, date, +nr, (v) => { topic = v; hint = ""; root.querySelector("#tp-hint")?.remove(); });
     const all = root.querySelector("#all");
     if (all) all.onclick = () => { Object.keys(marks).forEach((k) => (marks[k] = null)); draw(); };
     const save = root.querySelector("#save");
@@ -91,4 +92,15 @@ export async function roster(root, lessonId, { embedded = false, onSaved } = {})
     };
   };
   draw();
+  // még nem naplózott, téma nélküli óránál magától betölti az osztály előző órájának témáját (átírható)
+  if (combined && editable && !l.recorded && !topic) {
+    try {
+      const p = await prevTopic(gid, date, +nr);
+      if (p && !topic && root.querySelector("#tp")) {
+        topic = p.topic;
+        hint = `Az előző óra témája (${fmtDate(day(p.date))}, ${p.nr}. óra). Írd át, ha ezen az órán más volt.`;
+        draw();
+      }
+    } catch {}
+  }
 }

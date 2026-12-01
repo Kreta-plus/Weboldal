@@ -16,7 +16,7 @@ import time
 from . import config as C
 from . import db
 from .kreta_client import KretaError
-from .providers.base import BELLS, HEAD_ONLY, WEIGHTS, NotSupported
+from .providers.base import BELLS, HEAD_ONLY, NotSupported
 
 
 class OpError(Exception):
@@ -82,12 +82,8 @@ def _type_weight(prov, p):
     typ = p.get("type")
     if typ not in prov.grade_types():
         raise OpError("Válassz jegytípust")
-    if prov.fixed_weights:  # nem küldjük, csak az előnézetben mutatjuk, ha ismert
-        return typ, prov.grade_types().get(typ)
-    weight = _int(p.get("weight"), "súly", 1, 1000)
-    if weight not in WEIGHTS:
-        raise OpError("Érvénytelen súly")
-    return typ, weight
+    # a súlyt a típus adja; KRÉTA-fióknál nem küldjük (a KRÉTA számolja), csak az előnézetben mutatjuk, ha ismert
+    return typ, prov.grade_types().get(typ)
 
 
 _w = lambda w: f"{w}%" if w else "súly a KRÉTA szerint"  # noqa: E731

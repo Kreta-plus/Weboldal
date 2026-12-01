@@ -25,7 +25,6 @@ export const PALETTES = {
 };
 
 export const GRADE_TYPES = { "Témazáró": 200, "Dolgozat": 100, "Röpdolgozat": 100, "Felelet": 100, "Órai munka": 50, "Házi feladat": 50, "Projektmunka": 100, "Pirospont": 20 };
-export const WEIGHTS = [20, 50, 100, 150, 200, 300];
 // pirospont: 20%-os súlyú kis jutalomjegy (valódi KRÉTA-ban csak akkor, ha az iskolának van ilyen értékelési módja)
 export const isPP = (t) => /piros\s*pont/i.test(t || "");
 export const NOTE_KINDS = ["Szaktanári dicséret", "Szaktanári figyelmeztetés", "Értesítés", "Osztályfőnöki dicséret", "Osztályfőnöki figyelmeztetés"];
@@ -58,14 +57,15 @@ export async function loadOverview() {
 
 export const lessonsBetween = (from, to) => get(`/api/t/lessons?from=${U.iso(from)}&to=${U.iso(to)}`);
 
-// Ugyanennek a csoportnak a legutóbbi, témával naplózott órája ez előtt (a haladási napló folytatásához).
+// Ugyanennek az osztálynak ugyanabból a tantárgyból a legutóbbi, témával naplózott órája ez előtt (a haladási napló folytatásához).
 // Előbb két hetet néz vissza, és csak ha ott nincs, akkor messzebb, hogy a KRÉTA-t ne terhelje fölöslegesen.
 export async function prevTopic(groupId, date, nr) {
-  const end = U.day(date);
+  const end = U.day(date), g = group(groupId);
+  const same = (l) => l.groupId === groupId || (g && l.classId === g.classId && l.subject === g.subject);
   // [mettől, meddig] napban az óra napjához képest; az első kör az óra napját is nézi (korábbi óra aznap)
   for (const [back, upto] of [[14, 0], [42, 15]]) {
     const hit = (await lessonsBetween(U.addDays(end, -back), U.addDays(end, -upto)))
-      .filter((l) => l.groupId === groupId && l.topic && !l.cancelled && (l.date < date || (l.date === date && l.nr < nr)))
+      .filter((l) => same(l) && l.topic && !l.cancelled && (l.date < date || (l.date === date && l.nr < nr)))
       .sort((a, b) => a.date.localeCompare(b.date) || a.nr - b.nr).pop();
     if (hit) return hit;
   }
