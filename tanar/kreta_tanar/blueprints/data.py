@@ -69,6 +69,13 @@ def lessons(p):
     return jsonify(p.lessons(_date_arg("from", mon), _date_arg("to", mon + dt.timedelta(days=6))))
 
 
+@bp.get("/grade-types")
+@with_provider
+def grade_types(p):
+    """A jegytípusok (és ismert súlyuk) újra: KRÉTA-fióknál a jegyek betöltése közben újabb módok derülhetnek ki."""
+    return jsonify(gradeTypes=p.grade_types())
+
+
 @bp.get("/group/<gid>")
 @with_provider
 def group(p, gid):
