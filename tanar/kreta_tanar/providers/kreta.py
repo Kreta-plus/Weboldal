@@ -371,10 +371,18 @@ class KretaProvider(Provider):
         if op == "grade.delete":
             return {"method": "DELETE", "path": f"OsztalyCsoport/Tanulok/Ertekeles/{self._grade(d)['id']}"}
         if op == "homework.add":
+            # A házi egy már megtartott, NAPLÓZOTT órához kerül: a KRÉTA csak a naplózott (tanítási) órát találja meg,
+            # különben 404: „az óra vagy az órához tartozó tanár nem található”. A csoport legutóbbi ilyen óráját választjuk.
             g, today = self._grp(d["groupId"]), dt.date.today().isoformat()
-            past = [l["date"] for l in (self._lesson_out(e) for e in self._window()) if l["groupId"] == g["id"] and l["date"] <= today]
-            return {"method": "POST", "path": "HaziFeladat", "body": {"OsztalyCsoportId": g["ocs"], "TantargyId": g["tid"], "OraDatum": _utc_midnight(max(past) if past else today),
-                                                                    "HataridoDatuma": _utc_midnight(d["due"]), "Szoveg": d["text"]}}
+            done = sorted(((l["date"], l["nr"]) for l in (self._lesson_out(e) for e in self._window())
+                           if l["groupId"] == g["id"] and l["date"] <= today and l["recorded"] and not l["cancelled"]))
+            if not done:
+                raise NotSupported("A KRÉTA csak naplózott órához enged házi feladatot kiadni, és ennek a csoportnak az elmúlt két hétben nincs naplózott órája. "
+                                   "Előbb naplózd az órát (pl. a mait), utána add ki a házit.")
+            day, nr = done[-1]
+            return {"method": "POST", "path": "HaziFeladat", "note": f"A házi feladat a {day.replace('-', '.')}. {nr}. órához kerül (a csoport legutóbbi naplózott órája).",
+                    "body": {"OsztalyCsoportId": g["ocs"], "TantargyId": g["tid"], "OraDatum": _utc_midnight(day),
+                             "HataridoDatuma": _utc_midnight(d["due"]), "Szoveg": d["text"]}}
         if op == "homework.delete":
             return {"method": "DELETE", "path": f"HaziFeladat/{int(d['homeworkId'])}"}
         if op == "test.add":
