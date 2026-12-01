@@ -371,17 +371,19 @@ class KretaProvider(Provider):
         if op == "grade.delete":
             return {"method": "DELETE", "path": f"OsztalyCsoport/Tanulok/Ertekeles/{self._grade(d)['id']}"}
         if op == "homework.add":
-            # A házi egy már megtartott, NAPLÓZOTT órához kerül: a KRÉTA csak a naplózott (tanítási) órát találja meg,
-            # különben 404: „az óra vagy az órához tartozó tanár nem található”. A csoport legutóbbi ilyen óráját választjuk.
+            # A házi egy már megtartott, naplózott órához kerül. A KRÉTA az órát a pontos kezdési időpontjából (OraDatum) keresi meg:
+            # a nap éjfele nem óra, arra 404 jön („Az óra vagy az órához tartozó tanár nem található”). Ezért az óra saját
+            # „Kezdete” értékét küldjük, változatlanul, ahogy az órarendben áll. A csoport legutóbbi naplózott óráját választjuk.
             g, today = self._grp(d["groupId"]), dt.date.today().isoformat()
-            done = sorted(((l["date"], l["nr"]) for l in (self._lesson_out(e) for e in self._window())
-                           if l["groupId"] == g["id"] and l["date"] <= today and l["recorded"] and not l["cancelled"]))
+            done = sorted(((l["date"], l["nr"], e) for e, l in ((e, self._lesson_out(e)) for e in self._window())
+                           if l["groupId"] == g["id"] and l["date"] <= today and l["recorded"] and not l["cancelled"] and e.get("Kezdete")),
+                          key=lambda x: (x[0], x[1]))
             if not done:
                 raise NotSupported("A KRÉTA csak naplózott órához enged házi feladatot kiadni, és ennek a csoportnak az elmúlt két hétben nincs naplózott órája. "
                                    "Előbb naplózd az órát (pl. a mait), utána add ki a házit.")
-            day, nr = done[-1]
+            day, nr, e = done[-1]
             return {"method": "POST", "path": "HaziFeladat", "note": f"A házi feladat a {day.replace('-', '.')}. {nr}. órához kerül (a csoport legutóbbi naplózott órája).",
-                    "body": {"OsztalyCsoportId": g["ocs"], "TantargyId": g["tid"], "OraDatum": _utc_midnight(day),
+                    "body": {"OsztalyCsoportId": g["ocs"], "TantargyId": g["tid"], "OraDatum": e["Kezdete"],
                              "HataridoDatuma": _utc_midnight(d["due"]), "Szoveg": d["text"]}}
         if op == "homework.delete":
             return {"method": "DELETE", "path": f"HaziFeladat/{int(d['homeworkId'])}"}
