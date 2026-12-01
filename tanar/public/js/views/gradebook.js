@@ -35,7 +35,31 @@ export async function render(root, arg) {
 }
 
 // ---- a jegybeírás darabjai: a Jegyek oldal és az óra oldala (lesson.js) is ezeket használja ----
-export const newEntry = (date, topic = "") => { const type = defaultType(); return { type, weight: gradeTypes()[type] || 100, date, topic, values: {} }; };
+export const newEntry = (date, topic = "") => { const type = defaultType(); return { type, weight: gradeTypes()[type] ?? (S.ov.fixedWeights ? null : 100), date, topic, values: {} }; };
+
+// Súly: saját súlyozásnál bármelyik; KRÉTA-fióknál a súlyt a típus (értékelési mód) adja, ezért a választható súlyok
+// a jegyekből ismert módok súlyai, és a súly választása a hozzá tartozó típust választja ki.
+const weightOpts = () => (S.ov.fixedWeights ? [...new Set(Object.values(gradeTypes()).filter((w) => w))].sort((a, b) => a - b) : WEIGHTS);
+const weightSel = (id, w) => {
+  const ws = weightOpts();
+  if (!ws.length) return "";
+  return `<label class="f">Súly<select class="input" id="${id}">${S.ov.fixedWeights ? `<option value="" ${ws.includes(w) ? "" : "selected"}>–</option>` : ""}${ws.map((x) => `<option value="${x}" ${x === w ? "selected" : ""}>${x}%</option>`).join("")}</select></label>`;
+};
+const typeFor = (w, cur) => (gradeTypes()[cur] === w ? cur : Object.keys(gradeTypes()).find((t) => gradeTypes()[t] === w));
+// a típus és a súly választó összekötése; onType: ha a súly miatt változott a típus
+function linkTypeWeight(tSel, wSel, get, set, onType) {
+  tSel.onchange = () => {
+    const w = gradeTypes()[tSel.value] ?? (S.ov.fixedWeights ? null : get().weight);
+    set({ type: tSel.value, weight: w });
+    if (wSel) wSel.value = w ?? "";
+    onType?.();
+  };
+  if (wSel) wSel.onchange = () => {
+    const w = wSel.value ? +wSel.value : null;
+    if (S.ov.fixedWeights && w) { const t = typeFor(w, get().type); if (t) { tSel.value = t; set({ type: t, weight: w }); onType?.(); return; } }
+    set({ ...get(), weight: w });
+  };
+}
 export const digitInput = (s, v) => `<span class="gb-in-wrap"><input class="input gb-in" data-s="${s.id}" inputmode="numeric" autocomplete="off" aria-label="${esc(s.name)} új jegye" value="${v || ""}"></span>`;
 
 // a közös mezők; fixDate: az óra napja, nem módosítható
@@ -43,11 +67,11 @@ export function entryFields(e, { fixDate = false } = {}) {
   const types = gradeTypes();
   return `<div class="gb-bar-f">
       <label class="f">Típus<select class="input" id="e-type">${Object.keys(types).map((t) => `<option ${t === e.type ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
-      ${S.ov.fixedWeights ? "" : `<label class="f">Súly<select class="input" id="e-w">${WEIGHTS.map((w) => `<option value="${w}" ${w === e.weight ? "selected" : ""}>${w}%</option>`).join("")}</select></label>`}
+      ${weightSel("e-w", e.weight)}
       ${fixDate ? "" : `<label class="f">Dátum<input class="input" type="date" id="e-date" max="${todayIso()}" value="${e.date}"></label>`}
       <label class="f grow">Téma<input class="input" id="e-topic" maxlength="120" placeholder="pl. Másodfokú egyenletek" value="${esc(e.topic)}"></label></div>`;
 }
-export const entryHelp = (e) => `${e && isPP(e.type) ? "Pirospont: 20%-os súlyú kis jutalomjegy. A + jel 5-öst ír be. " : ""}Írd be a jegyet (1–5) a diák sorába: a szám után magától a következő diákra ugrik, Enterrel kihagyhatsz valakit. Egy számsor (pl. 54325) beillesztve sorban kitölti a névsort. Az üresen hagyott diák nem kap jegyet.${S.ov.fixedWeights ? " A súlyt a KRÉTA a típusból számolja." : ""} ${writeNote()}`;
+export const entryHelp = (e) => `${e && isPP(e.type) ? "Pirospont: 20%-os súlyú kis jutalomjegy. A + jel 5-öst ír be. " : ""}Írd be a jegyet (1–5) a diák sorába: a szám után magától a következő diákra ugrik, Enterrel kihagyhatsz valakit. Egy számsor (pl. 54325) beillesztve sorban kitölti a névsort. Az üresen hagyott diák nem kap jegyet.${S.ov.fixedWeights ? " A súlyt a KRÉTA a típusból számolja: a súly választása a hozzá tartozó típust választja ki." : ""} ${writeNote()}`;
 
 // a mezők és a számbeviteli sorok bekötése; send: a „beírás” gombok (.e-go) megnyomásakor
 export function bindEntryUI(root, e, send) {
@@ -56,11 +80,7 @@ export function bindEntryUI(root, e, send) {
     const n = Object.values(e.values).filter(Boolean).length;
     root.querySelectorAll(".e-go").forEach((b) => { b.disabled = !n; b.textContent = `Ellenőrzés és beírás (${n})`; });
   };
-  $("#e-type").onchange = (ev) => {
-    e.type = ev.target.value; e.weight = gradeTypes()[e.type] || e.weight; if ($("#e-w")) $("#e-w").value = e.weight;
-    const h = root.querySelector(".e-help"); if (h) h.textContent = entryHelp(e);
-  };
-  if ($("#e-w")) $("#e-w").onchange = (ev) => (e.weight = +ev.target.value);
+  linkTypeWeight($("#e-type"), $("#e-w"), () => e, (x) => Object.assign(e, x), () => { const h = root.querySelector(".e-help"); if (h) h.textContent = entryHelp(e); });
   if ($("#e-date")) $("#e-date").onchange = (ev) => (e.date = ev.target.value);
   $("#e-topic").oninput = (ev) => (e.topic = ev.target.value);
   const ins = [...root.querySelectorAll(".gb-in")];
@@ -117,7 +137,7 @@ export function gradeModal(g, done) {
     ${can("grade.edit") ? `<div class="gb-bar-f">
       <label class="f">Jegy<select class="input" id="m-v">${[5, 4, 3, 2, 1].map((v) => `<option ${v === g.value ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       <label class="f">Típus<select class="input" id="m-t">${Object.keys(gradeTypes()).map((t) => `<option ${t === g.type ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
-      ${S.ov.fixedWeights ? "" : `<label class="f">Súly<select class="input" id="m-w">${WEIGHTS.map((w) => `<option value="${w}" ${w === g.weight ? "selected" : ""}>${w}%</option>`).join("")}</select></label>`}
+      ${weightSel("m-w", g.weight)}
       <label class="f grow">Téma<input class="input" id="m-tp" maxlength="120" value="${esc(g.topic)}"></label></div>` : ""}
     <div class="row wrap">${can("grade.delete") ? `<button class="btn danger grow" id="m-del">Törlés</button>` : ""}${can("grade.edit") ? `<button class="btn primary grow" id="m-save">Módosítás</button>` : ""}</div></div>`;
   document.body.appendChild(bg);
@@ -127,10 +147,11 @@ export function gradeModal(g, done) {
   bg.querySelector("[data-x]").onclick = close;
   bg.onclick = (e) => { if (e.target === bg) close(); };
   const $ = (s) => bg.querySelector(s);
-  if ($("#m-t") && $("#m-w")) $("#m-t").onchange = (e) => ($("#m-w").value = gradeTypes()[e.target.value] || $("#m-w").value);
+  const m = { type: g.type, weight: g.weight };
+  if ($("#m-t")) linkTypeWeight($("#m-t"), $("#m-w"), () => m, (x) => Object.assign(m, x));
   if ($("#m-save")) $("#m-save").onclick = async () => {
     close();
-    const r = await runOp("grade.edit", { groupId: g.groupId, gradeId: g.id, value: +$("#m-v").value, type: $("#m-t").value, weight: $("#m-w") ? +$("#m-w").value : null, topic: $("#m-tp").value });
+    const r = await runOp("grade.edit", { groupId: g.groupId, gradeId: g.id, value: +$("#m-v").value, type: $("#m-t").value, weight: S.ov.fixedWeights ? null : m.weight, topic: $("#m-tp").value });
     if (r) done();
   };
   if ($("#m-del")) $("#m-del").onclick = async () => { close(); if (await runOp("grade.delete", { groupId: g.groupId, gradeId: g.id })) done(); };

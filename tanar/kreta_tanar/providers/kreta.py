@@ -314,7 +314,10 @@ class KretaProvider(Provider):
         return self._m("modes", load)
 
     def grade_types(self):
-        return {(m.get("Leiras") or m.get("Nev")): None for m in self._modes()} or dict.fromkeys(GRADE_TYPES)
+        """Mód -> súly (%), ha a jegyekből ismert (a súlyt a KRÉTA a módból számolja, mi nem küldjük), különben None."""
+        self._modes()  # a jegyekben látott módok feljegyzése, ha még nem volt
+        w = {r["id"]: r["weight"] for r in db.all_("SELECT id, weight FROM kreta_modes WHERE inst=?", (self.inst,))}
+        return {(m.get("Leiras") or m.get("Nev")): w.get(m["Id"]) for m in self._modes()} or dict.fromkeys(GRADE_TYPES)
 
     def test_kinds(self):
         return list(self.grade_types())
