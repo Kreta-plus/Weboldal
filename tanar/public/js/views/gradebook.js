@@ -1,6 +1,6 @@
 // Jegyek: csoportonként a névsor a jegyekkel; beíró módban egész osztálynak egyszerre (üresen hagyott sor = nincs jegy).
 import { get } from "../api.js";
-import { S, group, groupOptions, lastGroup, setLastGroup, can, gradeTypes, defaultType, WEIGHTS } from "../state.js";
+import { S, group, groupOptions, lastGroup, setLastGroup, can, gradeTypes, defaultType, WEIGHTS, isPP } from "../state.js";
 import { esc, f2, gcls, fmtDate, day, todayIso } from "../util.js";
 import { runOp, writeNote } from "../ops.js";
 
@@ -19,7 +19,7 @@ export async function render(root, arg) {
     <div class="card gb ${entry ? "entering" : ""}">
       <div class="gb-row gb-head"><span>Név</span><span>Jegyek</span><span>Átlag</span><span class="gb-abs">${S.ov.absenceTotals === false ? "" : "Hiányzás"}</span>${entry ? "<span>Új jegy</span>" : ""}</div>
       ${d.students.map((s, i) => `<div class="gb-row" data-s="${s.id}"><span class="gb-name"><span class="muted small">${i + 1}.</span> ${esc(s.name)}</span>
-        <span class="chips">${s.grades.map((g) => `<button class="gr w ${gcls(g.value)}" data-g="${g.id}" title="${esc(`${g.type} · ${g.weight}% · ${fmtDate(day(g.date))}${g.topic ? " · " + g.topic : ""}`)}">${g.value}${g.weight !== 100 ? `<sup>${g.weight}</sup>` : ""}</button>`).join("") || `<span class="muted small">nincs jegy</span>`}</span>
+        <span class="chips">${s.grades.map((g) => `<button class="gr w ${gcls(g.value)}${isPP(g.type) ? " pp" : ""}" data-g="${g.id}" title="${esc(`${g.type} · ${g.weight}% · ${fmtDate(day(g.date))}${g.topic ? " · " + g.topic : ""}`)}">${g.value}${g.weight !== 100 ? `<sup>${g.weight}</sup>` : ""}</button>`).join("") || `<span class="muted small">nincs jegy</span>`}</span>
         <span class="gr ${gcls(s.avg)} gb-avg">${f2(s.avg)}</span>
         <span class="small muted gb-abs">${s.absent == null ? "" : `${s.absent} ó${s.late ? ` · ${s.late} késés` : ""}`}</span>
         ${entry ? digitInput(s, entry.values[s.id]) : ""}
@@ -47,7 +47,7 @@ export function entryFields(e, { fixDate = false } = {}) {
       ${fixDate ? "" : `<label class="f">Dátum<input class="input" type="date" id="e-date" max="${todayIso()}" value="${e.date}"></label>`}
       <label class="f grow">Téma<input class="input" id="e-topic" maxlength="120" placeholder="pl. Másodfokú egyenletek" value="${esc(e.topic)}"></label></div>`;
 }
-export const entryHelp = () => `Írd be a jegyet (1–5) a diák sorába: a szám után magától a következő diákra ugrik, Enterrel kihagyhatsz valakit. Egy számsor (pl. 54325) beillesztve sorban kitölti a névsort. Az üresen hagyott diák nem kap jegyet.${S.ov.fixedWeights ? " A súlyt a KRÉTA a típusból számolja." : ""} ${writeNote()}`;
+export const entryHelp = (e) => `${e && isPP(e.type) ? "Pirospont: 20%-os súlyú kis jutalomjegy. A + jel 5-öst ír be. " : ""}Írd be a jegyet (1–5) a diák sorába: a szám után magától a következő diákra ugrik, Enterrel kihagyhatsz valakit. Egy számsor (pl. 54325) beillesztve sorban kitölti a névsort. Az üresen hagyott diák nem kap jegyet.${S.ov.fixedWeights ? " A súlyt a KRÉTA a típusból számolja." : ""} ${writeNote()}`;
 
 // a mezők és a számbeviteli sorok bekötése; send: a „beírás” gombok (.e-go) megnyomásakor
 export function bindEntryUI(root, e, send) {
@@ -56,7 +56,10 @@ export function bindEntryUI(root, e, send) {
     const n = Object.values(e.values).filter(Boolean).length;
     root.querySelectorAll(".e-go").forEach((b) => { b.disabled = !n; b.textContent = `Ellenőrzés és beírás (${n})`; });
   };
-  $("#e-type").onchange = (ev) => { e.type = ev.target.value; e.weight = gradeTypes()[e.type] || e.weight; if ($("#e-w")) $("#e-w").value = e.weight; };
+  $("#e-type").onchange = (ev) => {
+    e.type = ev.target.value; e.weight = gradeTypes()[e.type] || e.weight; if ($("#e-w")) $("#e-w").value = e.weight;
+    const h = root.querySelector(".e-help"); if (h) h.textContent = entryHelp(e);
+  };
   if ($("#e-w")) $("#e-w").onchange = (ev) => (e.weight = +ev.target.value);
   if ($("#e-date")) $("#e-date").onchange = (ev) => (e.date = ev.target.value);
   $("#e-topic").oninput = (ev) => (e.topic = ev.target.value);
@@ -68,7 +71,8 @@ export function bindEntryUI(root, e, send) {
     inp.onfocus = () => inp.select(); // a meglévő számot felülírja a következő leütés
     inp.oninput = () => {
       // több számjegy (pl. beillesztett „54325”) → a következő sorokba kerül sorban
-      const digits = inp.value.replace(/[^1-5]/g, "").split("");
+      const raw = isPP(entry.type) ? inp.value.replace(/\+/g, "5") : inp.value; // pirospontnál a + jel 5-ös
+      const digits = raw.replace(/[^1-5]/g, "").split("");
       let k = i;
       if (!digits.length) { entry.values[inp.dataset.s] = 0; inp.value = ""; ins[i].paint(); }
       for (const v of digits) {
@@ -95,7 +99,7 @@ export const sendGrades = (gid, e) => runOp("grade.add", { groupId: gid, date: e
 function entryBar() {
   const n = Object.values(entry.values).filter(Boolean).length;
   return `<div class="card gb-bar">${entryFields(entry)}
-    <div class="row wrap spread"><div class="small muted">${entryHelp()}</div>
+    <div class="row wrap spread"><div class="small muted e-help">${entryHelp(entry)}</div>
       <button class="btn primary e-go" ${n ? "" : "disabled"}>Ellenőrzés és beírás (${n})</button></div></div>`;
 }
 

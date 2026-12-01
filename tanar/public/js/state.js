@@ -24,8 +24,10 @@ export const PALETTES = {
   neon: ["Neon", "#140d1f", "#2a1c42", "#f0e2f9", "#e5d0f2", "#ff3df0"],
 };
 
-export const GRADE_TYPES = { "Témazáró": 200, "Dolgozat": 100, "Röpdolgozat": 100, "Felelet": 100, "Órai munka": 50, "Házi feladat": 50, "Projektmunka": 100 };
-export const WEIGHTS = [50, 100, 150, 200, 300];
+export const GRADE_TYPES = { "Témazáró": 200, "Dolgozat": 100, "Röpdolgozat": 100, "Felelet": 100, "Órai munka": 50, "Házi feladat": 50, "Projektmunka": 100, "Pirospont": 20 };
+export const WEIGHTS = [20, 50, 100, 150, 200, 300];
+// pirospont: 20%-os súlyú kis jutalomjegy (valódi KRÉTA-ban csak akkor, ha az iskolának van ilyen értékelési módja)
+export const isPP = (t) => /piros\s*pont/i.test(t || "");
 export const NOTE_KINDS = ["Szaktanári dicséret", "Szaktanári figyelmeztetés", "Értesítés", "Osztályfőnöki dicséret", "Osztályfőnöki figyelmeztetés"];
 export const HEAD_ONLY = ["Osztályfőnöki dicséret", "Osztályfőnöki figyelmeztetés"];
 export const TEST_KINDS = ["Témazáró", "Dolgozat", "Röpdolgozat", "Szóbeli felelet", "Projekt bemutatása"];

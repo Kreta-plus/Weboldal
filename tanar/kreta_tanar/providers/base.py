@@ -39,8 +39,9 @@ GRADE_TYPES = {  # típus -> alapértelmezett súly (%)
     "Órai munka": 50,
     "Házi feladat": 50,
     "Projektmunka": 100,
+    "Pirospont": 20,  # kis jutalom (pl. órai aktivitás), általában 5-ös
 }
-WEIGHTS = (50, 100, 150, 200, 300)
+WEIGHTS = (20, 50, 100, 150, 200, 300)
 TEST_KINDS = ("Témazáró", "Dolgozat", "Röpdolgozat", "Szóbeli felelet", "Projekt bemutatása")
 NOTE_KINDS = ("Szaktanári dicséret", "Szaktanári figyelmeztetés", "Értesítés", "Osztályfőnöki dicséret", "Osztályfőnöki figyelmeztetés")
 HEAD_ONLY = ("Osztályfőnöki dicséret", "Osztályfőnöki figyelmeztetés")  # csak a saját osztály diákjainak

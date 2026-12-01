@@ -161,6 +161,7 @@ span.spin, #sync.spin span { display: inline-block; animation: spin .9s linear i
 .more-sheet:not([hidden]) .bug-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px; border-radius: 16px; color: var(--text); font-weight: 600; font-size: .8rem; background: var(--surface2); text-align: center; }
 .more-sheet .bug-btn span.ic { font-size: 1.5rem; }
 
+<<<<<<< HEAD
 /* ---- kezdőlap: átrendezhető blokkok ---- */
 .dash { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
 .dash-wide { grid-column: 1 / -1; }
@@ -179,3 +180,8 @@ span.spin, #sync.spin span { display: inline-block; animation: spin .9s linear i
   .dash { grid-template-columns: minmax(0, 1fr); }
   .dash-b.editing { cursor: default; }
 }
+=======
+/* pirospont: 20%-os kis jutalomjegy, piros pöttyel jelölve */
+.gr.pp { position: relative; }
+.gr.pp::after { content: ""; position: absolute; left: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: #e5383b; box-shadow: 0 0 0 1.5px var(--surface); }
+>>>>>>> 5a5cc28 (add pirospont)

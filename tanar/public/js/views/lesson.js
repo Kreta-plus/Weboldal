@@ -1,6 +1,6 @@
 // Az óra oldala (az órarendből egy órára kattintva): naplózás (téma + mulasztás) és jegybeírás erre az órára.
 import { get } from "../api.js";
-import { group, can } from "../state.js";
+import { group, can, isPP } from "../state.js";
 import { esc, f2, gcls, day, fmtDate, relDay, todayIso, DAYS } from "../util.js";
 import { roster } from "./attendance.js";
 import { newEntry, digitInput, entryFields, entryHelp, bindEntryUI, sendGrades, gradeModal } from "./gradebook.js";
@@ -35,14 +35,14 @@ async function gradesTab(root, gid, date, lesson) {
   const canAdd = can("grade.add");
   const grades = Object.fromEntries(d.students.flatMap((s) => s.grades.map((g) => [g.id, { ...g, student: s.name }])));
   root.innerHTML = `${canAdd ? `<div class="card gb-bar">${entryFields(e, { fixDate: true })}
-      <div class="row wrap spread"><div class="small muted">A jegy dátuma az óra napja (${fmtDate(day(date))}). ${entryHelp()}</div>
+      <div class="row wrap spread"><div class="small muted">A jegy dátuma az óra napja (${fmtDate(day(date))}). <span class="e-help">${entryHelp(e)}</span></div>
         <button class="btn primary e-go" disabled>Ellenőrzés és beírás (0)</button></div></div>` : ""}
     <div class="card gb ${canAdd ? "entering" : ""}">
       <div class="gb-row gb-head"><span>Név</span><span>Ezen az órán</span><span>Átlag</span><span class="gb-abs">Jegyek</span>${canAdd ? "<span>Új jegy</span>" : ""}</div>
       ${d.students.map((s, i) => {
         const here = s.grades.filter((g) => g.date === date);
         return `<div class="gb-row"><span class="gb-name"><span class="muted small">${i + 1}.</span> ${esc(s.name)}</span>
-          <span class="chips">${here.map((g) => `<button class="gr w ${gcls(g.value)}" data-g="${g.id}" title="${esc(`${g.type}${g.topic ? " · " + g.topic : ""}`)}">${g.value}</button>`).join("") || `<span class="muted small">–</span>`}</span>
+          <span class="chips">${here.map((g) => `<button class="gr w ${gcls(g.value)}${isPP(g.type) ? " pp" : ""}" data-g="${g.id}" title="${esc(`${g.type}${g.topic ? " · " + g.topic : ""}`)}">${g.value}</button>`).join("") || `<span class="muted small">–</span>`}</span>
           <span class="gr ${gcls(s.avg)} gb-avg">${f2(s.avg)}</span><span class="small muted gb-abs">${s.grades.length} db</span>
           ${canAdd ? digitInput(s, "") : ""}</div>`;
       }).join("")}

@@ -113,6 +113,8 @@ def generate(seed=None):
         for idx, (d, nr) in enumerate(past):
             if idx and idx % 9 == 0:
                 kind, who = ("Témazáró" if idx % 18 == 0 else "Dolgozat"), studs
+            elif rnd.random() < 0.12:
+                kind, who = "Pirospont", rnd.sample(studs, rnd.randint(1, 3))
             elif rnd.random() < 0.55:
                 kind, who = rnd.choice(["Felelet", "Órai munka", "Házi feladat", "Röpdolgozat"]), rnd.sample(studs, rnd.randint(1, 4))
             else:
@@ -121,7 +123,7 @@ def generate(seed=None):
             for s in who:
                 if kind in ("Témazáró", "Dolgozat") and rnd.random() < 0.06:
                     continue  # hiányzott
-                v = max(1, min(5, round(rnd.gauss(s["skill"], 0.85))))
+                v = 5 if kind == "Pirospont" else max(1, min(5, round(rnd.gauss(s["skill"], 0.85))))
                 st["grades"].append({"id": nid("j"), "studentId": s["id"], "groupId": g["id"], "value": v,
                                      "weight": GRADE_TYPES[kind], "type": kind, "topic": topic, "date": d.isoformat(), "created": 0})
         # mulasztások és haladási napló: minden lezajlott óra be van írva

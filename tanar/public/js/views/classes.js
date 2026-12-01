@@ -1,6 +1,6 @@
 // Osztályok: névsor a saját tantárgyaid átlagaival és a mulasztásokkal; diákra kattintva részletek.
 import { get } from "../api.js";
-import { S, groupName } from "../state.js";
+import { S, groupName, isPP } from "../state.js";
 import { esc, f2, gcls, fmtDate, day } from "../util.js";
 
 let cid = null, sortBy = "name";
@@ -38,7 +38,7 @@ async function studentModal(sid) {
   bg.innerHTML = `<div class="card modal st-modal" role="dialog" aria-modal="true" aria-labelledby="st-t">
     <div class="row spread"><h3 id="st-t" style="margin:0">${esc(d.student.name)}</h3><button class="btn sm" data-x aria-label="Bezárás">✕</button></div>
     ${[...byG.entries()].map(([gid, gs]) => `<div><div class="row spread" style="margin-bottom:6px"><b>${esc(groupName(gid))}</b><span class="gr ${gcls(avg(gs))}">${f2(avg(gs))}</span></div>
-      <div class="chips">${gs.map((g) => `<span class="gr w ${gcls(g.value)}" title="${esc(`${g.type} · ${g.weight}% · ${fmtDate(day(g.date))}${g.topic ? " · " + g.topic : ""}`)}">${g.value}${g.weight !== 100 ? `<sup>${g.weight}</sup>` : ""}</span>`).join("")}</div></div>`).join("") || `<div class="muted">Nincs jegye a tantárgyaidból.</div>`}
+      <div class="chips">${gs.map((g) => `<span class="gr w ${gcls(g.value)}${isPP(g.type) ? " pp" : ""}" title="${esc(`${g.type} · ${g.weight}% · ${fmtDate(day(g.date))}${g.topic ? " · " + g.topic : ""}`)}">${g.value}${g.weight !== 100 ? `<sup>${g.weight}</sup>` : ""}</span>`).join("")}</div></div>`).join("") || `<div class="muted">Nincs jegye a tantárgyaidból.</div>`}
     ${d.notes.length ? `<div><b>Feljegyzések</b><div class="list" style="margin-top:6px">${d.notes.map((n) => `<div class="item"><div class="grow"><b class="small">${esc(n.title)}</b><div class="small muted">${fmtDate(day(n.date))} · ${esc(n.text)}</div></div><span class="chip ${/dicséret/i.test(n.kind) ? "ok" : /figyelmeztetés/i.test(n.kind) ? "bad" : ""}">${esc(n.kind)}</span></div>`).join("")}</div></div>` : ""}
     <div><b>Mulasztások a te óráidon</b><div class="list" style="margin-top:6px">${d.absences.slice(0, 12).map((a) => `<div class="item"><div class="grow">${fmtDate(day(a.date))}, ${a.nr}. óra · ${esc(groupName(a.groupId))}</div><span class="chip ${a.kind === "absent" ? "bad" : "warn"}">${a.kind === "absent" ? "hiányzott" : `késett ${a.minutes} percet`}</span></div>`).join("") || `<div class="muted small">Nincs mulasztása 👍</div>`}</div></div>
   </div>`;
