@@ -65,6 +65,15 @@ CREATE TABLE IF NOT EXISTS audit (
     simulated INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_audit_user ON audit(user_id, ts);
+-- az iskola saját értékelési módjai (pl. „Piros pont”), ahogy a jegyekben látszanak; a KRÉTA a módlistát nem mindig adja ki
+CREATE TABLE IF NOT EXISTS kreta_modes (
+    inst   TEXT NOT NULL,
+    id     INTEGER NOT NULL,
+    name   TEXT NOT NULL,
+    weight INTEGER,
+    seen   REAL NOT NULL,
+    PRIMARY KEY (inst, id)
+);
 """
 
 

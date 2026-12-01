@@ -15,11 +15,13 @@ Megbízhatóság műveletenként (a forrásokban látott kérésforma alapján):
   note.add / .delete         nem támogatott (a V3 API-ban nincs szabad szöveges feljegyzés)
 """
 import datetime as dt
+import json
 import re
 import time
 from zoneinfo import ZoneInfo
 
 from .. import config as C
+from .. import db
 from .. import kreta_client as K
 from .base import GRADE_TYPES, NotSupported, Provider
 
@@ -45,6 +47,7 @@ KNOWN_MODES = [{"Id": 1507, "Nev": "irasbeli_temazaro_dolgozat", "Leiras": "Ír�
 # (a diák API „1,Naplozott” … „4,TanevRendjeEsemeny” értékei). A „Naplozart” NEM ezt jelenti, hanem hogy a napló le van zárva.
 LOGGED, CANCELLED = 1, (3, 4)
 _ENUM_FAIL = {}  # enumnév -> eddig nem kérdezzük újra
+_SEEN_MODES = set()  # (iskola, módazonosító, név, súly): a kreta_modes táblába már beírt értékelési módok
 
 
 def _local(s):
@@ -193,6 +196,7 @@ class KretaProvider(Provider):
                 continue
             w = e.get("ErtekelesSuly")
             w = (round(w * 100) if w <= 10 else round(w)) if isinstance(w, (int, float)) and w else 100
+            self._saw_mode(e.get("ErtekelesModId"), e.get("ErtekelesModNev"), w)
             out.append({"id": str(e.get("ErtekelesId")), "studentId": sid, "groupId": g["id"], "value": v, "weight": w,
                         "type": e.get("ErtekelesModNev") or e.get("ErtekelesTipusNev") or "", "topic": e.get("ErtekelesTema") or "",
                         "date": _day(e.get("ErtekelesDatum")) or "", "created": (_local(e.get("ErtekelesRogzitesDatum")) or dt.datetime.now(TZ)).timestamp(),
@@ -275,8 +279,39 @@ class KretaProvider(Provider):
     def notes(self, student_id=None):
         return []
 
+    def _saw_mode(self, mid, name, weight):
+        """A jegyekben látott értékelési mód megjegyzése (iskolánként), hogy beíráskor is választható legyen."""
+        if not (isinstance(mid, int) and isinstance(name, str) and name.strip()):
+            return
+        key = (self.inst, mid, name.strip(), weight)
+        if key in _SEEN_MODES:  # már feljegyezve, ne írjunk minden letöltésnél
+            return
+        _SEEN_MODES.add(key)
+        db.run("INSERT INTO kreta_modes(inst,id,name,weight,seen) VALUES(?,?,?,?,?) ON CONFLICT(inst,id) DO UPDATE SET name=excluded.name, weight=excluded.weight, seen=excluded.seen",
+               (self.inst, mid, key[2], weight, time.time()))
+
+    def _seen_modes(self):
+        rows = db.all_("SELECT id, name FROM kreta_modes WHERE inst=? ORDER BY name", (self.inst,))
+        if not rows:  # még nincs feljegyezve: a már letöltött jegyekből
+            for r in db.all_("SELECT body FROM cache WHERE user_id=? AND ckey LIKE 'OsztalyCsoport/Tanulok/Ertekeles%'", (self.uid,)):
+                try:
+                    data = json.loads(r["body"]) or []
+                except ValueError:
+                    continue
+                for e in data if isinstance(data, list) else []:
+                    if isinstance(e, dict):
+                        w = e.get("ErtekelesSuly")
+                        self._saw_mode(e.get("ErtekelesModId"), e.get("ErtekelesModNev"), (round(w * 100) if w <= 10 else round(w)) if isinstance(w, (int, float)) and w else None)
+            rows = db.all_("SELECT id, name FROM kreta_modes WHERE inst=? ORDER BY name", (self.inst,))
+        return [{"Id": r["id"], "Nev": r["name"], "Leiras": r["name"]} for r in rows]
+
     def _modes(self):
-        return self._enum("ErtekelesModEnum") or KNOWN_MODES
+        def load():
+            base = self._enum("ErtekelesModEnum") or KNOWN_MODES
+            ids = {m["Id"] for m in base}
+            names = {m.get("Leiras") or m.get("Nev") for m in base}
+            return base + [m for m in self._seen_modes() if m["Id"] not in ids and m["Leiras"] not in names]
+        return self._m("modes", load)
 
     def grade_types(self):
         return {(m.get("Leiras") or m.get("Nev")): None for m in self._modes()} or dict.fromkeys(GRADE_TYPES)
