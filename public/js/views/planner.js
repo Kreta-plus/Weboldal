@@ -7,6 +7,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 // Kinek szól: csak magamnak (a beállításokban, csak nálad), az egész osztálynak, vagy egy csoportnak (közösen, a szerveren).
 // Az osztály és a csoportok a KRÉTA-órarendből jönnek; teszt fióknál a Beállításokban kézzel is megadhatók.
 function audience() {
+  if (ST.shared.membership?.enabled === false) return [["me", "🔒 Csak magamnak"]]; // a fejlesztői oldalon kikapcsolva
   const p = profile();
   return [["me", "🔒 Csak magamnak"], ...(p.cls ? [[`class:${p.cls}`, `👥 Egész osztály (${p.cls})`]] : []), ...p.groups.map((x) => [`group:${x}`, `👥 Csoport: ${x}`])];
 }

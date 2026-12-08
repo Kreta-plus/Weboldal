@@ -10,7 +10,7 @@ import time
 
 from flask import Blueprint, g, jsonify, request
 
-from .. import db, demo, security, shared
+from .. import db, demo, security, shared, site
 
 bp = Blueprint("shared", __name__, url_prefix="/api/shared")
 
@@ -30,7 +30,9 @@ def _out(r, uid, admin):
 def items():
     u = g.user
     admin = security.is_admin(u)
-    m = {**shared.membership(u, admin), "schoolLink": shared.school_link_allowed(u, admin)}
+    m = {**shared.membership(u, admin), "schoolLink": shared.school_link_allowed(u, admin), "enabled": site.get()["sharedEnabled"]}
+    if not m["enabled"]:  # a fejlesztői oldalon kikapcsolva: senki nem lát és nem ír közös bejegyzést
+        return jsonify(items=[], membership=m)
     targets = [("class", m["cls"])] if m["cls"] else []
     targets += [("group", x) for x in m["groups"]]
     if not targets:
@@ -51,6 +53,8 @@ def add():
     subject = d.get("subject").strip()[:80] if isinstance(d.get("subject"), str) else ""
     text = d.get("text").strip()[:500] if isinstance(d.get("text"), str) else ""
     date = d.get("date") if isinstance(d.get("date"), str) and DATE_RE.fullmatch(d.get("date")) else ""
+    if not site.get()["sharedEnabled"]:
+        return jsonify(error="A közös felírás most ki van kapcsolva, csak magadnak írhatsz fel", code="sharedoff"), 403
     if kind not in ("hw", "test") or scope not in ("class", "group"):
         return jsonify(error="Hibás kérés"), 400
     if not (subject and text and date):

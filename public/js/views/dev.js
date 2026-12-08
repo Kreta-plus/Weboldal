@@ -1,6 +1,6 @@
-import { get, put } from "../api.js";
-import { loadSite } from "../state.js";
-import { esc, toast, ago, iso, fmtTime, fmtWhen, fmtRange, fmtLeft } from "../util.js";
+import { get, put, post, del } from "../api.js";
+import { loadSite, loadShared } from "../state.js";
+import { esc, toast, ago, iso, fmtTime, fmtWhen, fmtRange, fmtLeft, fmtFull } from "../util.js";
 
 // Fejlesztői oldal: az egész oldalra érvényes beállítások és egy kis áttekintés (csak fejlesztői fióknak)
 const LEVELS = [["info", "📢 Infó"], ["warn", "⚠️ Figyelem"], ["danger", "⛔ Fontos"]];
@@ -13,6 +13,70 @@ const toInput = (ts) => (ts ? `${iso(new Date(ts * 1000))}T${fmtTime(new Date(ts
 const fromInput = (v) => (v ? Math.round(new Date(v).getTime() / 1000) : null);
 // a Vége melletti legördülő: a kezdettől (ha nincs megadva, mosttól) ennyi perc múlva lesz újra elérhető
 const DURATIONS = [[15, "15 perc"], [30, "30 perc"], [60, "1 óra"], [90, "1,5 óra"], [120, "2 óra"], [180, "3 óra"], [360, "6 óra"], [720, "12 óra"], [1440, "1 nap"], [2880, "2 nap"]];
+
+const size = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} kB`);
+const KIND = { hw: "📝 házi", test: "📣 dolgozat" };
+
+// statisztika: a felső kártyák alatt a részletek és a legnagyobb iskolák
+function statsCard(st) {
+  const n = (v, l) => `<div class="item"><div class="grow">${l}</div><b>${v}</b></div>`;
+  return `<section class="card">
+      <h3>📊 Statisztika</h3>
+      <div class="list">
+        ${n(st.active30d, "Aktív diák az elmúlt 30 napban")}
+        ${n(st.newMonth, "Új diák az elmúlt 30 napban")}
+        ${n(st.schools, "Iskolák száma")}
+        ${n(`${st.shared} <span class="small muted">(${st.sharedHw} házi, ${st.shared - st.sharedHw} dolgozat; ${st.sharedWeek} az elmúlt 7 napban)</span>`, "Közös felírás")}
+        ${n(size(st.dbSize), "Adatbázis mérete")}
+      </div>
+      ${st.topSchools.length ? `<h3 style="margin-top:18px">🏫 Legtöbb diák</h3><div class="list">${st.topSchools.map((x) => `<div class="item"><div class="grow"><b>${esc(x.inst)}</b></div>
+        <span class="small muted">${x.active7d || 0} aktív / 7 nap</span><b>${x.users}</b></div>`).join("")}</div>` : ""}
+    </section>`;
+}
+
+// felhasználók: keresés, kiléptetés minden eszközről, törlés (a mentés gombtól függetlenül, azonnal)
+async function usersCard(box, q = "") {
+  const list = box.querySelector(".dev-list");
+  list.innerHTML = `<div class="small muted">Betöltés…</div>`;
+  let r;
+  try { r = await get(`/api/site/admin/users?q=${encodeURIComponent(q)}`); } catch (e) { list.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  box.querySelector(".dev-total").textContent = q ? `${r.total} találat` : `${r.total} fiók, a legutóbb aktívak`;
+  list.innerHTML = r.users.map((u) => `<div class="item dev-u"><div class="grow"><b>${esc(u.name || (u.demo ? "Teszt fiók" : "Név még nincs betöltve"))}</b>
+      ${u.admin ? `<span class="chip">🧑‍💻 fejlesztő</span>` : ""}${u.demo ? `<span class="chip">🧪 teszt</span>` : ""}${u.me ? `<span class="chip ok">te</span>` : ""}
+      <div class="small muted">${esc(u.inst)}${u.email ? ` · ✉️ ${esc(u.email)}` : ""} · regisztrált: ${fmtFull(u.created * 1000)}${u.lastSeen ? ` · aktív: ${ago(u.lastSeen)}` : ""}${u.shared ? ` · ${u.shared} közös felírás` : ""}</div></div>
+      ${u.admin || u.me ? "" : `<div class="row" style="gap:6px"><button class="btn sm" data-out="${u.id}" title="Minden eszközön kilépteti; újra be tud lépni">Kiléptetés</button>
+        <button class="btn sm danger" data-del="${u.id}" data-name="${esc(u.name || u.inst)}">Törlés</button></div>`}</div>`).join("") || `<div class="empty">Nincs találat.</div>`;
+  list.querySelectorAll("[data-out]").forEach((b) => (b.onclick = async () => {
+    try { await post(`/api/site/admin/users/${b.dataset.out}/logout`); toast("Kiléptetve minden eszközről"); b.disabled = true; } catch (e) { toast(e.message); }
+  }));
+  list.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+    if (!confirm(`Törlöd ${b.dataset.name} fiókját? A beállításai és a közös felírásai is törlődnek, és ez nem vonható vissza. (Ha újra belép a KRÉTA-val, üres fiókkal kezd.)`)) return;
+    try { await del(`/api/site/admin/users/${b.dataset.del}`); toast("Fiók törölve"); usersCard(box, q); } catch (e) { toast(e.message); }
+  }));
+}
+
+// közös felírások: minden iskolából, keresés és törlés
+async function sharedCard(box, q = "") {
+  const list = box.querySelector(".dev-list");
+  list.innerHTML = `<div class="small muted">Betöltés…</div>`;
+  let r;
+  try { r = await get(`/api/site/admin/shared?q=${encodeURIComponent(q)}`); } catch (e) { list.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  box.querySelector(".dev-total").textContent = q ? `${r.total} találat` : `${r.total} bejegyzés, a legújabbak`;
+  list.innerHTML = r.items.map((i) => `<div class="item"><div class="grow"><b>${KIND[i.kind] || esc(i.kind)} · ${esc(i.subject)}</b>${i.demo ? ` <span class="chip">🧪 teszt</span>` : ""}
+      <div class="small" style="white-space:pre-wrap">${esc(i.text)}</div>
+      <div class="small muted">${esc(i.inst)} · ${i.scope === "class" ? "osztály" : "csoport"}: ${esc(i.target)} · ${fmtFull(i.date + "T00:00")} · felírta: ${esc(i.author || "?")} (${ago(i.created)})</div></div>
+      <button class="btn sm danger" data-del="${i.id}">Törlés</button></div>`).join("") || `<div class="empty">Nincs ilyen bejegyzés.</div>`;
+  list.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Törlöd ezt a bejegyzést? Mindenkinél eltűnik, akinek felírták.")) return;
+    try { await del(`/api/site/admin/shared/${b.dataset.del}`); toast("Bejegyzés törölve"); sharedCard(box, q); } catch (e) { toast(e.message); }
+  }));
+}
+
+const searchBox = (id, title, ph) => `<section class="card dev-wide" id="${id}">
+    <div class="row spread wrap"><h3 style="margin:0">${title}</h3><span class="small muted dev-total"></span></div>
+    <form class="row dev-search"><input class="input grow" type="search" placeholder="${ph}" aria-label="Keresés"><button class="btn">Keresés</button></form>
+    <div class="list dev-list"></div>
+  </section>`;
 
 function maintStatus(ms, s) {
   const now = Date.now() / 1000;
@@ -62,6 +126,9 @@ export async function render(root) {
       ${row("Teszt fiók", sys.demoAllowed ? "„Kipróbálom teszt fiókkal” a belépőoldalon." : "A szerveren ki van kapcsolva (KP_DEMO=0), innen nem kapcsolható be.", toggle("demo", s.demoEnabled && sys.demoAllowed, !sys.demoAllowed))}
       ${row("Üzenetküldés", "Hibabejelentés, ötlet és üzenet a csapatnak (GlitchTip és Discord).", toggle("fb", s.feedbackEnabled))}
       ${row("Teszt fiók: osztály, csoport, iskola", "A teszt fiók a Beállításokban kézzel válthat osztályt, csoportot és iskolát, így kipróbálható a közös házi/dolgozat felírás. ⚠️ Bekapcsolva bármelyik teszt fiók bármelyik iskola osztályának közös bejegyzéseit láthatja (a felírók nevével), ezért élesben csak rövid tesztre kapcsold be. Fejlesztői fióknak mindig elérhető.", toggle("tg", s.testGroupsEnabled))}
+      ${row("Közös házi/dolgozat felírás", "A Tervezőben az osztálynak vagy a csoportnak is fel lehet írni házit, dolgozatot. Kikapcsolva senki nem látja és nem írhat közös bejegyzést (a meglévők megmaradnak).", toggle("sh", s.sharedEnabled))}
+      ${row("E-mailes belépés", "Belépés és e-mail cím csatolása. Kikapcsolva csak KRÉTA-val lehet belépni; a fejlesztői fiókok e-maillel ilyenkor is beléphetnek.", toggle("em", s.emailLoginEnabled))}
+      ${row("Új fiókok", "Új diákok első KRÉTA-belépése. Kikapcsolva csak a már meglévő fiókok léphetnek be (pl. ha túl sok a terhelés).", toggle("na", s.newAccountsEnabled))}
       ${row("AI prompt másolása", "„🤖 AI prompt másolása” gomb a házi feladatoknál: a feladatból kész promptot tesz a vágólapra.", toggle("ai", s.aiPromptEnabled))}
       ${row("Discord-meghívó", "A Kapcsolatok oldalon ez a link látszik.", `<input class="input" id="dc" maxlength="120" value="${esc(s.discordInvite)}" placeholder="https://discord.gg/…">`, true)}
     </section>
@@ -77,6 +144,9 @@ export async function render(root) {
         <div class="item"><div class="grow">Fejlesztői kód (KP_DEV_CODE)</div>${sys.devCodeOff ? `<span class="chip bad">kikapcsolva (KP_DEV_CODE_OFF=1, csak tesztre)</span>` : state(sys.devCode, "beállítva")}</div>
       </div>
     </section>
+    ${statsCard(st)}
+    ${searchBox("devusers", "👥 Felhasználók", "Név, iskola, e-mail vagy felhasználónév")}
+    ${searchBox("devshared", "📝 Közös felírások", "Iskola, osztály, csoport, tantárgy, szöveg vagy felíró")}
   </div>
   <div class="dev-save"><span class="small muted" id="dirty">Nincs mentetlen változás.</span><button class="btn" id="undo">Elvetés</button><button class="btn primary" id="save">Mentés</button></div>`;
 
@@ -85,14 +155,15 @@ export async function render(root) {
   const collect = () => ({
     announcement: $("#an").value.trim(), announcementLevel: level,
     maintenance: $("#mt").checked, maintenanceFrom: fromInput($("#mtf").value), maintenanceUntil: fromInput($("#mtu").value), maintenanceText: $("#mtt").value.trim(),
-    demoEnabled: sys.demoAllowed ? $("#demo").checked : s.demoEnabled, feedbackEnabled: $("#fb").checked, aiPromptEnabled: $("#ai").checked, testGroupsEnabled: $("#tg").checked, discordInvite: $("#dc").value.trim(),
+    demoEnabled: sys.demoAllowed ? $("#demo").checked : s.demoEnabled, feedbackEnabled: $("#fb").checked, aiPromptEnabled: $("#ai").checked, testGroupsEnabled: $("#tg").checked,
+    sharedEnabled: $("#sh").checked, emailLoginEnabled: $("#em").checked, newAccountsEnabled: $("#na").checked, discordInvite: $("#dc").value.trim(),
   });
   const initial = collect(); // ehhez képest van mentetlen változás (lejárt karbantartásnál a kapcsoló már kikapcsolva látszik)
   const changed = () => JSON.stringify(collect()) !== JSON.stringify(initial);
   const mark = () => { $("#dirty").textContent = changed() ? "Mentetlen változás van." : "Nincs mentetlen változás."; };
   const saveSite = async (body, msg) => {
     await put("/api/site/admin", body);
-    await loadSite();
+    await Promise.all([loadSite(), loadShared()]); // a közös felírás kapcsolója a saját Tervezőben is rögtön érvényes
     window.dispatchEvent(new Event("kp:site")); // a saját felületen is rögtön látszik a közlemény és a karbantartás
     toast(msg);
     render(root);
@@ -102,7 +173,13 @@ export async function render(root) {
     root.querySelectorAll("#anlvl button").forEach((x) => x.classList.toggle("on", x === b));
     mark();
   }));
-  root.querySelectorAll("textarea, input").forEach((el) => { el.addEventListener("input", mark); el.addEventListener("change", mark); });
+  root.querySelectorAll("section:not(.dev-wide) textarea, section:not(.dev-wide) input").forEach((el) => { el.addEventListener("input", mark); el.addEventListener("change", mark); });
+  // a felhasználók és a közös felírások keresője (ezek azonnal hatnak, nem a Mentés gombbal)
+  for (const [id, load] of [["#devusers", usersCard], ["#devshared", sharedCard]]) {
+    const box = $(id), inp = box.querySelector("input");
+    box.querySelector("form").onsubmit = (e) => { e.preventDefault(); load(box, inp.value.trim()); };
+    load(box);
+  }
   root.querySelectorAll("[data-clear]").forEach((b) => (b.onclick = () => { $(`#${b.dataset.clear}`).value = ""; mark(); }));
   $("#mtdur").onchange = (e) => {
     const min = +e.target.value;

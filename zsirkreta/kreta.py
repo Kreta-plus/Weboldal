@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 import requests
 
 from . import config as C
-from . import db, demo, security
+from . import db, demo, security, site
 
 
 class KretaError(Exception):
@@ -182,8 +182,13 @@ def login_with_password(user, pw, inst):
 
 
 # ---------- felhasználók és tokenek ----------
+class ClosedError(Exception):
+    """Új fiók most nem hozható létre (a fejlesztői oldalon kikapcsolva)."""
+
+
 def save_user(inst, username, j):
-    """A fiók felvétele vagy frissítése. A tokenek nem ide kerülnek, hanem a munkamenet sütijébe."""
+    """A fiók felvétele vagy frissítése. A tokenek nem ide kerülnek, hanem a munkamenet sütijébe.
+    Ha az új fiókok fogadása ki van kapcsolva, új fióknál ClosedError."""
     claims = jwt_claims(j["access_token"])
     inst = claims.get("kreta:institute_code") or inst
     sub = claims.get("sub") or (username or "").lower()
@@ -193,6 +198,8 @@ def save_user(inst, username, j):
     if row:
         uid = row["id"]
         db.run("UPDATE users SET inst=?, username=?, last_login=? WHERE id=?", (inst, username, now, uid))
+    elif not site.get()["newAccountsEnabled"]:
+        raise ClosedError()
     else:
         uid = db.run(
             "INSERT INTO users(ukey,inst,username,created,last_login) VALUES(?,?,?,?,?)",

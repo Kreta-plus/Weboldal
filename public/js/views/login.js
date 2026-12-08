@@ -46,7 +46,7 @@ export function renderLogin(root, onDone, { back } = {}) {
     </ol>
     <div id="err"></div>
     <div class="small muted">A jelszavad csak a KRÉTA oldalára kerül, mi nem látjuk és nem tároljuk. A belépés után a KRÉTA tokenje titkosítva ennek a böngészőnek a sütijében marad (a szerveren nem), így a választott ideig nem kell újra belépned.</div>
-    ${back ? "" : `<details class="em-login"${site.maintenance ? " open" : ""}><summary>Belépés e-mail címmel</summary>
+    ${back || (site.emailLoginEnabled === false && !site.maintenance) ? "" : `<details class="em-login"${site.maintenance ? " open" : ""}><summary>Belépés e-mail címmel</summary>
       <form class="em-form" id="emform">
         <input class="input" id="em" type="email" autocomplete="username" placeholder="E-mail cím" aria-label="E-mail cím" required>
         <input class="input" id="empw" type="password" autocomplete="current-password" placeholder="Jelszó" aria-label="Jelszó" required>

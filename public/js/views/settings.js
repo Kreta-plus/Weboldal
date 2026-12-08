@@ -132,7 +132,8 @@ export async function render(root) {
       ${row("E-mailes belépés", (u.email
         ? `Ezzel is beléphetsz: <b>${esc(u.email)}</b>${u.admin ? ` <span class="chip">🧑‍💻 fejlesztői fiók</span>` : ""}. A KRÉTA-adataid e-mailes belépéskor is betöltődnek: a KRÉTA-tokent a jelszavaddal titkosítva tároljuk, a szerver a jelszavad nélkül nem tudja kibontani.`
         : "Csatolj egy e-mail címet és egy jelszót, és később KRÉTA nélkül is be tudsz lépni vele, a KRÉTA-adataid is betöltődnek. Visszaigazoló levelet nem küldünk.")
-        + (u.inst === "demo" ? " Teszt fióknál is működik, és így a fiók nem törlődik 7 nap után." : ""),
+        + (u.inst === "demo" ? " Teszt fióknál is működik, és így a fiók nem törlődik 7 nap után." : "")
+        + (ST.site?.emailLoginEnabled === false && !u.admin ? " <b>Az e-mailes belépés most ki van kapcsolva.</b>" : ""),
         `<div class="row wrap">${u.email ? `<button class="btn" id="emedit">Jelszó módosítása</button><button class="btn danger" id="emdel">Leválasztás</button>` : `<button class="btn" id="emedit">E-mail cím csatolása</button>`}</div>
         <form class="em-set" id="emset" hidden>
           <input class="input" id="emaddr" type="email" autocomplete="username" placeholder="E-mail cím" aria-label="E-mail cím" value="${esc(u.email || "")}" ${u.email ? "readonly" : ""} required>

@@ -418,6 +418,13 @@ svg.chart .grid { stroke: var(--border); stroke-width: 1; }
 .mt-in .input { flex: 1 1 150px; min-width: 0; max-width: 100%; }
 .mt-now { justify-self: start; margin-top: 6px; }
 .mt-dur { justify-self: start; width: auto; margin-top: 6px; padding-top: 6px; padding-bottom: 6px; font-size: .8125rem; }
+/* fejlesztői oldal: felhasználók, közös felírások (teljes szélességben, görgethető lista) */
+.dev .dev-wide { grid-column: 1 / -1; }
+.dev-search { gap: 8px; margin: 12px 0; }
+.dev-list { max-height: 520px; overflow-y: auto; }
+.dev-list .item { flex-wrap: wrap; }
+.dev-list .item .chip { margin-left: 6px; }
+@media (max-width: 640px) { .dev-u > .row { width: 100%; justify-content: flex-end; } }
 textarea.dev-ta { min-height: 90px; font-family: inherit; font-size: .9375rem; margin-bottom: 10px; }
 .dev-st { flex: none; font-size: .8125rem; font-weight: 650; color: var(--muted); white-space: nowrap; }
 .dev-st.on { color: var(--g5); }

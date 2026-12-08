@@ -17,10 +17,14 @@ DEFAULTS = {
     "feedbackEnabled": True,       # hibabejelentés, ötlet és üzenet küldése
     "aiPromptEnabled": True,       # „🤖 AI prompt másolása” gomb a házi feladatoknál
     "testGroupsEnabled": False,    # teszt fiók: osztály, csoport és iskola kézi váltása (a közös házi kipróbálásához)
+    "sharedEnabled": True,         # közös házi/dolgozat felírás osztálynak, csoportnak
+    "emailLoginEnabled": True,     # e-mailes belépés és e-mail csatolása (a fejlesztői fiókoknak mindig megy)
+    "newAccountsEnabled": True,    # új diákok első KRÉTA-belépése (a meglévő fiókok ettől még beléphetnek)
     "discordInvite": DISCORD_INVITE,
 }
 LEVELS = ("info", "warn", "danger")
-PUBLIC = ("announcement", "announcementLevel", "maintenanceText", "maintenanceFrom", "maintenanceUntil", "demoEnabled", "feedbackEnabled", "aiPromptEnabled", "testGroupsEnabled")
+PUBLIC = ("announcement", "announcementLevel", "maintenanceText", "maintenanceFrom", "maintenanceUntil", "demoEnabled", "feedbackEnabled", "aiPromptEnabled", "testGroupsEnabled",
+          "sharedEnabled", "emailLoginEnabled", "newAccountsEnabled")
 _INVITE = re.compile(r"https://(discord\.gg|discord\.com/invite)/[\w-]{2,64}")
 
 
@@ -51,6 +55,8 @@ def sanitize(d):
     out["feedbackEnabled"] = bool(d.get("feedbackEnabled", True))
     out["aiPromptEnabled"] = bool(d.get("aiPromptEnabled", True))
     out["testGroupsEnabled"] = bool(d.get("testGroupsEnabled", False))
+    for k in ("sharedEnabled", "emailLoginEnabled", "newAccountsEnabled"):
+        out[k] = bool(d.get(k, True))
     inv = _txt(d.get("discordInvite"), 120)
     out["discordInvite"] = inv if valid_invite(inv) else DEFAULTS["discordInvite"]
     return out

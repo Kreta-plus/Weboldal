@@ -24,6 +24,8 @@ _pending = {}  # pid -> (verifier, ts)
 
 
 TERMS_ERROR = "A belépéshez fogadd el az Általános Szerződési Feltételeket"
+CLOSED_ERROR = "Új fiókot most nem lehet létrehozni, a regisztráció átmenetileg szünetel. Próbáld később!"
+EMAIL_OFF_ERROR = "Az e-mailes belépés most ki van kapcsolva, lépj be a KRÉTA-fiókoddal."
 
 
 def _terms(d):
@@ -67,7 +69,10 @@ def login():
     except kreta.KretaError as e:
         return jsonify(error=e.msg, detail=e.detail, code=e.code), e.status
     security.clear_attempts(*keys)
-    uid = kreta.save_user(inst, user, j)
+    try:
+        uid = kreta.save_user(inst, user, j)
+    except kreta.ClosedError:
+        return jsonify(error=CLOSED_ERROR, code="closed"), 403
     return _start(uid, d, j)
 
 
@@ -131,6 +136,8 @@ def email_login():
     row = db.one("SELECT id, email, pw_hash, admin, rt_wrap, wrap_salt FROM users WHERE email=?", (email,))
     if not security.check_pw(pw, row["pw_hash"] if row else security.DUMMY_HASH) or not row:
         return jsonify(error="Hibás e-mail cím vagy jelszó"), 401
+    if not site.get()["emailLoginEnabled"] and not security.is_admin(row):  # a fejlesztők ilyenkor is beléphetnek
+        return jsonify(error=EMAIL_OFF_ERROR, code="emailoff"), 403
     security.clear_attempts(*keys)
     db.run("UPDATE users SET last_login=? WHERE id=?", (time.time(), row["id"]))
     sess = security.begin_session(row["id"], d.get("keep"))
@@ -157,6 +164,8 @@ def email_set():
     email, pw, me = _email(d.get("email")), d.get("pass"), g.user
     if not email:
         return jsonify(error="Ez nem tűnik e-mail címnek"), 400
+    if not site.get()["emailLoginEnabled"] and email not in ADMIN_EMAILS:
+        return jsonify(error="Az e-mailes belépés most ki van kapcsolva, ezért e-mail cím sem csatolható.", code="emailoff"), 403
     if not isinstance(pw, str) or not 8 <= len(pw) <= 200:
         return jsonify(error="A jelszó legalább 8 karakter legyen"), 400
     if db.one("SELECT 1 FROM users WHERE email=? AND id<>?", (email, me["id"])):
@@ -261,5 +270,8 @@ def link_finish():
     if not r.ok or "access_token" not in j:
         return jsonify(error="A kód beváltása nem sikerült. Kattints újra a „Belépés a KRÉTA-ban” gombra.", detail=j.get("error_description") or j.get("error")), 401
     inst = (d.get("inst") or "").strip()
-    uid = kreta.save_user(inst or "?", None, j)
+    try:
+        uid = kreta.save_user(inst or "?", None, j)
+    except kreta.ClosedError:
+        return jsonify(error=CLOSED_ERROR, code="closed"), 403
     return _start(uid, d, j)
