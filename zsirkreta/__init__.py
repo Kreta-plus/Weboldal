@@ -2,7 +2,7 @@
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import db, monitoring, security, site
+from . import adminlog, db, monitoring, security, site
 from .config import PUBLIC_DIR, TRUST_PROXY
 
 
@@ -85,4 +85,5 @@ def create_app():
         return jsonify(error="Szerverhiba"), 500
 
     security.purge_expired()
+    adminlog.purge()
     return app

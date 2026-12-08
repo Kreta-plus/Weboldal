@@ -1,10 +1,13 @@
 """Az egész oldal beállításai: a nyilvános rész mindenkinek, a szerkesztés és a statisztika csak fejlesztőknek."""
+import datetime as dt
+import io
 import os
+import sqlite3
 import time
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify, request, send_file
 
-from .. import db, discord, monitoring, security, site
+from .. import adminlog, db, discord, monitoring, security, site
 from ..config import ADMIN_EMAILS, DB_PATH, DEMO_ENABLED, DEV_CODE, DEV_CODE_OFF, GLITCHTIP_ENV
 from ..demo import DEMO_INST
 
@@ -71,11 +74,14 @@ def _like(q):
 @security.admin_required
 def admin_users():
     q = (request.args.get("q") or "").strip()[:80]
-    where, args = "", []
+    conds, args = [], []
     if q:
-        where = "WHERE name LIKE ? ESCAPE '\\' OR inst LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\'"
+        conds.append("(name LIKE ? ESCAPE '\\' OR inst LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\')")
         args = [_like(q)] * 4
-    rows = db.all_(f"""SELECT u.id, u.name, u.inst, u.username, u.email, u.admin, u.created, u.last_login, u.last_seen,
+    if request.args.get("blocked") == "1":
+        conds.append("blocked IS NOT NULL")
+    where = "WHERE " + " AND ".join(conds) if conds else ""
+    rows = db.all_(f"""SELECT u.id, u.name, u.inst, u.username, u.email, u.admin, u.created, u.last_login, u.last_seen, u.blocked, u.blocked_reason,
                               (SELECT COUNT(*) FROM shared_items s WHERE s.author_id=u.id) AS shared
                        FROM users u {where} ORDER BY COALESCE(u.last_seen, u.last_login, u.created) DESC LIMIT 50""", args)
     total = _count(f"SELECT COUNT(*) FROM users {where}", *args)
@@ -83,11 +89,12 @@ def admin_users():
     return jsonify(total=total, users=[{
         "id": r["id"], "name": r["name"] or "", "inst": r["inst"], "username": r["username"] or "", "email": r["email"] or "",
         "admin": security.is_admin(r), "demo": r["inst"] == DEMO_INST, "created": r["created"], "lastLogin": r["last_login"],
-        "lastSeen": r["last_seen"], "shared": r["shared"], "me": r["id"] == me} for r in rows])
+        "lastSeen": r["last_seen"], "shared": r["shared"], "me": r["id"] == me,
+        "blocked": r["blocked"], "blockedReason": r["blocked_reason"] or ""} for r in rows])
 
 
 def _target(uid):
-    r = db.one("SELECT id, email, admin, inst FROM users WHERE id=?", (uid,))
+    r = db.one("SELECT id, name, email, admin, inst, blocked FROM users WHERE id=?", (uid,))
     if not r:
         return None, (jsonify(error="Nincs ilyen felhasználó"), 404)
     if r["id"] == g.user["id"]:
@@ -104,6 +111,32 @@ def admin_user_logout(uid):
     if err:
         return err
     db.run("UPDATE users SET gen=gen+1 WHERE id=?", (uid,))  # minden eddigi süti érvénytelen
+    adminlog.add("user.logout", "Kiléptetés minden eszközről", adminlog.who(r))
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/users/<int:uid>/block")
+@security.admin_required
+def admin_user_block(uid):
+    """Letiltás: azonnal kilépteti, nem léphet be újra (a KRÉTA-fiókja szerint sem), a közös felírásai rejtve. Az adatai megmaradnak."""
+    r, err = _target(uid)
+    if err:
+        return err
+    d = request.get_json(silent=True) or {}
+    reason = d.get("reason").strip()[:200] if isinstance(d.get("reason"), str) else ""
+    db.run("UPDATE users SET blocked=?, blocked_reason=?, gen=gen+1 WHERE id=?", (time.time(), reason or None, uid))
+    adminlog.add("user.block", "Letiltás" + (f", oka: „{reason}”" if reason else " (ok nélkül)"), adminlog.who(r))
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/users/<int:uid>/unblock")
+@security.admin_required
+def admin_user_unblock(uid):
+    r, err = _target(uid)
+    if err:
+        return err
+    db.run("UPDATE users SET blocked=NULL, blocked_reason=NULL WHERE id=?", (uid,))
+    adminlog.add("user.unblock", "Letiltás feloldása", adminlog.who(r))
     return jsonify(ok=True)
 
 
@@ -113,7 +146,9 @@ def admin_user_delete(uid):
     r, err = _target(uid)
     if err:
         return err
+    n = db.one("SELECT COUNT(*) AS n FROM shared_items WHERE author_id=?", (uid,))["n"]
     db.run("DELETE FROM users WHERE id=?", (uid,))  # a beállítások, a gyorsítótár és a közös felírásai is törlődnek
+    adminlog.add("user.delete", "Fiók törlése" + (f" ({n} közös felírásával együtt)" if n else ""), adminlog.who(r))
     return jsonify(ok=True)
 
 
@@ -127,20 +162,51 @@ def admin_shared():
         where = ("WHERE s.inst LIKE ? ESCAPE '\\' OR s.target LIKE ? ESCAPE '\\' OR s.text LIKE ? ESCAPE '\\' "
                  "OR s.subject LIKE ? ESCAPE '\\' OR s.author_name LIKE ? ESCAPE '\\'")
         args = [_like(q)] * 5
-    rows = db.all_(f"SELECT s.* FROM shared_items s {where} ORDER BY s.created DESC LIMIT 100", args)
+    rows = db.all_(f"SELECT s.*, (SELECT blocked FROM users WHERE id=s.author_id) AS author_blocked FROM shared_items s {where} ORDER BY s.created DESC LIMIT 100", args)
     total = _count(f"SELECT COUNT(*) FROM shared_items s {where}", *args)
     return jsonify(total=total, items=[{
         "id": r["id"], "inst": r["inst"], "scope": r["scope"], "target": r["target"], "kind": r["kind"], "subject": r["subject"],
         "date": r["date"], "text": r["text"], "author": r["author_name"] or "", "authorId": r["author_id"], "created": r["created"],
-        "demo": r["inst"] == DEMO_INST} for r in rows])
+        "demo": r["inst"] == DEMO_INST, "authorBlocked": bool(r["author_blocked"])} for r in rows])
 
 
 @bp.delete("/admin/shared/<int:iid>")
 @security.admin_required
 def admin_shared_delete(iid):
-    if not db.run("DELETE FROM shared_items WHERE id=?", (iid,)).rowcount:
+    r = db.one("SELECT * FROM shared_items WHERE id=?", (iid,))
+    if not r:
         return jsonify(error="Nincs ilyen bejegyzés"), 404
+    db.run("DELETE FROM shared_items WHERE id=?", (iid,))
+    text = r["text"].replace("\n", " ")
+    adminlog.add("shared.delete", f"Közös felírás törlése: {'házi' if r['kind'] == 'hw' else 'dolgozat'}, {r['subject']}, „{text[:80]}{'…' if len(text) > 80 else ''}”",
+                 f"{r['inst']} · {r['target']} · felírta: {r['author_name'] or '?'}")
     return jsonify(ok=True)
+
+
+# ---- műveletnapló ----
+@bp.get("/admin/log")
+@security.admin_required
+def admin_log():
+    return jsonify(items=adminlog.recent(100, request.args.get("action") or None, request.args.get("actor") or None), actors=adminlog.actors())
+
+
+# ---- biztonsági mentés: az adatbázis konzisztens másolata (a titkosító kulcs, secret.key, nincs benne) ----
+@bp.get("/admin/backup")
+@security.admin_required
+def admin_backup():
+    key = f"backup:{g.user['id']}"
+    if security.too_many_attempts(key, limit=5, window=3600):
+        return jsonify(error="Óránként legfeljebb 5 mentés tölthető le, próbáld később"), 429
+    security.record_attempt(key)
+    mem = sqlite3.connect(":memory:")
+    db.conn().backup(mem)  # a futó adatbázisról is ép másolat (nem a fájl nyers másolása)
+    data = mem.serialize()
+    mem.close()
+    adminlog.add("backup", f"Biztonsági mentés letöltése ({len(data) // 1024} kB)")
+    name = f"fecnify-{dt.datetime.now(adminlog.TZ).strftime('%Y-%m-%d-%H%M')}.db"
+    resp = send_file(io.BytesIO(data), mimetype="application/vnd.sqlite3", as_attachment=True, download_name=name)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @bp.put("/admin")
@@ -155,5 +221,8 @@ def admin_put():
     clean = site.sanitize({**site.get(), **d})
     if clean["maintenanceFrom"] and clean["maintenanceUntil"] and clean["maintenanceUntil"] <= clean["maintenanceFrom"]:
         return jsonify(error="A karbantartás vége legyen később, mint a kezdete"), 400
+    old = site.get()
     saved = site.save(clean)
+    if (diff := adminlog.settings_diff(old, saved)):
+        adminlog.add("settings", diff)
     return jsonify(settings=saved, maintenanceStatus=site.maintenance_status(saved))

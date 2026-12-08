@@ -209,6 +209,8 @@ def load_session():
     row = db.one("SELECT * FROM users WHERE id=?", (sess["u"],))
     if not row or row["gen"] != sess.get("g", 0):  # törölt fiók, vagy „kilépés mindenhonnan” óta régi süti
         return None
+    if row["blocked"]:  # letiltott fiók (a letiltás a számlálót is lépteti, ez csak biztonsági háló)
+        return None
     if now - (row["last_seen"] or 0) > 600:
         db.run("UPDATE users SET last_seen=? WHERE id=?", (now, row["id"]))
     g.sess = sess

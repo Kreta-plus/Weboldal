@@ -39,7 +39,9 @@ def items():
         return jsonify(items=[], membership=m)
     since = (dt.date.today() - dt.timedelta(days=KEEP_DAYS)).isoformat()
     cond = " OR ".join("(scope=? AND target=?)" for _ in targets)
-    rows = db.all_(f"SELECT * FROM shared_items WHERE inst=? AND date>=? AND ({cond}) ORDER BY date, id",
+    # a letiltott diákok bejegyzései rejtve (feloldás után visszajönnek)
+    rows = db.all_(f"SELECT * FROM shared_items WHERE inst=? AND date>=? AND ({cond}) "
+                   "AND author_id NOT IN (SELECT id FROM users WHERE blocked IS NOT NULL) ORDER BY date, id",
                    (m["inst"], since, *[x for t in targets for x in t]))
     return jsonify(items=[_out(r, u["id"], admin) for r in rows], membership=m)
 

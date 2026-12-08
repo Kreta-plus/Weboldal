@@ -63,6 +63,17 @@ CREATE TABLE IF NOT EXISTS shared_items (
     created     REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_shared ON shared_items(inst, target, date);
+-- fejlesztői műveletnapló: ki mit kapcsolt át, kit léptetett ki / tiltott le / törölt, mit törölt (1 évig marad meg)
+CREATE TABLE IF NOT EXISTS admin_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         REAL NOT NULL,
+    actor_id   INTEGER,                   -- a fejlesztő fiókja (törlés után is megmarad a napló, ezért nincs FK)
+    actor      TEXT NOT NULL,             -- a fejlesztő e-mail címe vagy neve, ahogy akkor volt
+    action     TEXT NOT NULL,             -- settings | user.logout | user.block | user.unblock | user.delete | shared.delete | backup
+    target     TEXT,                      -- kit vagy mit érintett, olvashatóan (pl. „Kiss Anna (bmszc-than)”)
+    summary    TEXT NOT NULL              -- egy mondat: mi történt
+);
+CREATE INDEX IF NOT EXISTS idx_admin_log ON admin_log(ts);
 """
 
 # régebbi adatbázisokba utólag felvett oszlopok: (tábla, oszlop, típus)
@@ -75,6 +86,8 @@ MIGRATIONS = [
     ("users", "rt_wrap", "TEXT"),
     ("users", "wrap_salt", "TEXT"),
     ("users", "test_groups", "TEXT"),          # teszt fiók: kézzel megadott osztály és csoportok (JSON)
+    ("users", "blocked", "REAL"),              # letiltva (ideje): nem léphet be, a közös felírásai rejtve
+    ("users", "blocked_reason", "TEXT"),       # a letiltás oka, a diák belépéskor látja
 ]
 # a belépési adatok régen az adatbázisban voltak, most a sütiben: ezeket egyszer, véglegesen töröljük
 LEGACY_COLUMNS = ("refresh_enc", "access_enc", "access_exp", "needs_login")

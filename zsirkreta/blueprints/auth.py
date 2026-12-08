@@ -46,6 +46,15 @@ def _start(uid, d, tokens=None, **extra):
     return jsonify(ok=True, **extra)
 
 
+def blocked_error(uid):
+    """Letiltott fióknál a válasz (az okkal, ha van), különben None."""
+    r = db.one("SELECT blocked, blocked_reason FROM users WHERE id=?", (uid,))
+    if not (r and r["blocked"]):
+        return None
+    why = (r["blocked_reason"] or "").strip()
+    return jsonify(error="Ez a fiók le van tiltva." + (f" Oka: {why}" if why else ""), code="blocked"), 403
+
+
 def _client_ip():
     return request.remote_addr or "?"
 
@@ -73,7 +82,7 @@ def login():
         uid = kreta.save_user(inst, user, j)
     except kreta.ClosedError:
         return jsonify(error=CLOSED_ERROR, code="closed"), 403
-    return _start(uid, d, j)
+    return blocked_error(uid) or _start(uid, d, j)
 
 
 @bp.post("/demo")
@@ -138,6 +147,8 @@ def email_login():
         return jsonify(error="Hibás e-mail cím vagy jelszó"), 401
     if not site.get()["emailLoginEnabled"] and not security.is_admin(row):  # a fejlesztők ilyenkor is beléphetnek
         return jsonify(error=EMAIL_OFF_ERROR, code="emailoff"), 403
+    if (err := blocked_error(row["id"])):
+        return err
     security.clear_attempts(*keys)
     db.run("UPDATE users SET last_login=? WHERE id=?", (time.time(), row["id"]))
     sess = security.begin_session(row["id"], d.get("keep"))
@@ -274,4 +285,4 @@ def link_finish():
         uid = kreta.save_user(inst or "?", None, j)
     except kreta.ClosedError:
         return jsonify(error=CLOSED_ERROR, code="closed"), 403
-    return _start(uid, d, j)
+    return blocked_error(uid) or _start(uid, d, j)

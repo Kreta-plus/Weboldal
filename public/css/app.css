@@ -173,7 +173,7 @@ a { color: var(--accent-strong); text-underline-offset: 3px; }
 .side .me b { display: block; font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side .me .small { font-size: .75rem; }
 .avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 1.25rem; background: var(--surface2); }
-.main { padding: 32px 40px 90px; max-width: 1240px; width: 100%; margin: 0 auto; }
+.main { padding: 32px 40px 90px; max-width: 1240px; width: 100%; min-width: 0; margin: 0 auto; }
 .topbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 24px; flex-wrap: wrap; }
 .topbar h1 { font-size: 2.4rem; letter-spacing: -.02em; }
 .topbar .sub { color: var(--muted); margin-top: 6px; max-width: 70ch; }
@@ -421,6 +421,8 @@ svg.chart .grid { stroke: var(--border); stroke-width: 1; }
 /* fejlesztői oldal: felhasználók, közös felírások (teljes szélességben, görgethető lista) */
 .dev .dev-wide { grid-column: 1 / -1; }
 .dev-search { gap: 8px; margin: 12px 0; }
+.dev-blk { margin-top: 4px; padding: 4px 8px; border-radius: var(--r-inner); background: var(--g1); color: var(--ink); width: fit-content; max-width: 100%; }
+#devlog select { min-width: 0; flex: 1 1 180px; }
 .dev-list { max-height: 520px; overflow-y: auto; }
 .dev-list .item { flex-wrap: wrap; }
 .dev-list .item .chip { margin-left: 6px; }
@@ -430,6 +432,14 @@ textarea.dev-ta { min-height: 90px; font-family: inherit; font-size: .9375rem; m
 .dev-st.on { color: var(--g5); }
 .dev-save { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: var(--gap); padding: 10px 12px; border-radius: var(--radius); background: var(--surface); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); }
 .dev-save .small { margin-right: auto; }
+.dev-save[hidden], [data-panel][hidden] { display: none; }
+.dev-save.dirty #dirty { color: var(--text); font-weight: 650; }
+/* fejlesztői oldal fülei: telefonon vízszintesen görgethető, nem törik több sorba */
+.dev-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; width: fit-content; margin-bottom: var(--gap); }
+.dev-tabs::-webkit-scrollbar { display: none; }
+.dev-tabs button { flex: none; white-space: nowrap; }
+[data-panel] > .grid.g4.kp + .dev { margin-top: var(--gap); }
+[data-panel] > .dev:first-child { margin-top: 0; }
 
 /* ---------- story kép: témaválasztó ---------- */
 .st-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
