@@ -63,16 +63,19 @@ def bundle():
             if not throttled:
                 force = True
                 _last_force[uid] = time.time()
+    # minden adat egyszerre: a tárolt rögtön jön, a többit egyetlen tokennel, párhuzamosan kérjük a KRÉTA-tól
+    try:
+        res = kreta.fetch_many(uid, [(w, w, _defaults(w, {}), force and w not in NO_FORCE) for w in BUNDLE])
+    except kreta.KretaError as e:
+        if e.code == "relogin":
+            return jsonify(error=e.msg, code="relogin"), 401
+        raise
     out = {}
     for what in BUNDLE:
-        try:
-            out[what] = kreta.fetch(uid, what, _defaults(what, {}), force and what not in NO_FORCE)
-            if what == "tanulo":
-                _remember_name(uid, out[what]["data"])
-        except kreta.KretaError as e:
-            if e.code == "relogin":
-                return jsonify(error=e.msg, code="relogin"), 401
-            out[what] = {"error": e.msg, "code": e.code}
+        v = res[what]
+        out[what] = {"error": v.msg, "code": v.code} if isinstance(v, kreta.KretaError) else v
+    if "data" in out["tanulo"]:
+        _remember_name(uid, out["tanulo"]["data"])
     if force:
         _last_force[uid] = time.time()
     metas = [v["meta"] for v in out.values() if "meta" in v]

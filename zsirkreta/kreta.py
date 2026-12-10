@@ -10,16 +10,19 @@ Alapelvek, hogy a KRÉTA szervere felé minél kevesebb és egyenletes forgalom 
 """
 import base64
 import hashlib
+import http.cookiejar
 import json
 import random
 import re
 import secrets
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 
 import requests
+import requests.adapters
 
 from . import config as C
 from . import db, demo, security, site
@@ -297,76 +300,134 @@ def _wrap(row, stale=False, cached=True):
     return {"data": json.loads(row["body"]), "meta": {"fetchedAt": row["fetched_at"], "stale": stale, "cached": cached}}
 
 
-def fetch(uid, what, params=None, force=False):
-    """Visszaad: {"data":..., "meta":{...}}. Hibánál KretaError."""
-    ep = C.ENDPOINTS.get(what)
-    if not ep:
-        raise KretaError("Ismeretlen végpont", 404, "nf")
-    params = {k: v for k, v in (params or {}).items() if k in ("datumTol", "datumIg")}
-    u0 = db.one("SELECT inst FROM users WHERE id=?", (uid,))
-    if u0 and u0["inst"] == demo.DEMO_INST:  # teszt fiók: generált adat, nincs hálózat
-        return {"data": demo.data(uid, what, params), "meta": {"fetchedAt": time.time(), "stale": False, "cached": False}}
-    ckey = what + ("?" + urlencode(sorted(params.items())) if params else "")
-    row = _cache_get(uid, ckey)
-    now = time.time()
-    if row:
-        age = now - row["fetched_at"]
-        if age < C.CACHE_TTL.get(what, 600) and not (force and age >= C.FORCE_MIN_AGE):
-            return _wrap(row)
+# Egy közös HTTP-kapcsolatkészlet a KRÉTA-lekérdezésekhez: a kapcsolatok (TCP + TLS) újrahasznosulnak,
+# így nem kell minden kérésnél új kézfogás. Sütiket NEM tárol (különben a felhasználók között átszivároghatnának).
+_http = requests.Session()
+_http.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+_http.mount("https://", requests.adapters.HTTPAdapter(pool_connections=64, pool_maxsize=32))
 
-    def stale_or(err):
-        if row and now - row["fetched_at"] < C.STALE_MAX:
-            return _wrap(row, stale=True)
-        raise err
+
+def _get_all(jobs, token):
+    """A kéréseket párhuzamosan küldi (legfeljebb C.PARALLEL egyszerre, kicsit széthúzva az indulást).
+    Visszaad: válasz vagy requests-kivétel, a jobs sorrendjében. Itt nincs Flask-kontextus és adatbázis."""
+    def one(i, job):
+        if i:
+            time.sleep(min(i, C.PARALLEL - 1) * C.STAGGER)
+        try:
+            return _http.get(job["url"], params=job["params"], timeout=15,
+                             headers={"Authorization": f"Bearer {token}", "User-Agent": C.UA})
+        except requests.RequestException as e:
+            return e
+    if len(jobs) == 1 or C.PARALLEL <= 1:
+        return [one(0, j) for j in jobs]
+    with ThreadPoolExecutor(max_workers=min(C.PARALLEL, len(jobs))) as ex:
+        return list(ex.map(one, range(len(jobs)), jobs))
+
+
+def fetch_many(uid, reqs):
+    """Több adat egyszerre. reqs: [(kulcs, what, params, force), ...].
+    Visszaad: {kulcs: {"data":..., "meta":{...}} vagy KretaError}. Lejárt belépésnél (relogin) KretaError-t dob.
+    A tárolt (még friss) adat azonnal jön; amit a KRÉTA-tól kell kérni, az egyetlen tokennel, párhuzamosan megy ki."""
+    out, jobs = {}, []
+    u = db.one("SELECT inst FROM users WHERE id=?", (uid,))
+    now = time.time()
+    for key, what, params, force in reqs:
+        ep = C.ENDPOINTS.get(what)
+        if not ep:
+            out[key] = KretaError("Ismeretlen végpont", 404, "nf")
+            continue
+        params = {k: v for k, v in (params or {}).items() if k in ("datumTol", "datumIg")}
+        if u and u["inst"] == demo.DEMO_INST:  # teszt fiók: generált adat, nincs hálózat
+            out[key] = {"data": demo.data(uid, what, params), "meta": {"fetchedAt": now, "stale": False, "cached": False}}
+            continue
+        ckey = what + ("?" + urlencode(sorted(params.items())) if params else "")
+        row = _cache_get(uid, ckey)
+        if row:
+            age = now - row["fetched_at"]
+            if age < C.CACHE_TTL.get(what, 600) and not (force and age >= C.FORCE_MIN_AGE):
+                out[key] = _wrap(row)
+                continue
+        jobs.append({"key": key, "what": what, "params": params, "ckey": ckey, "row": row,
+                     "url": f"https://{u['inst']}.e-kreta.hu/ellenorzo/V3/{ep}"})
+    if not jobs:
+        return out
+
+    def stale_or(job, err):
+        row = job["row"]
+        return _wrap(row, stale=True) if row and now - row["fetched_at"] < C.STALE_MAX else err
+
+    def fail_all(js, err):
+        for j in js:
+            out[j["key"]] = stale_or(j, err)
+        return out
 
     if not security.has_kreta():  # e-mailes belépés: ezen az eszközön nincs KRÉTA-token, csak a tárolt adat látszik
-        return stale_or(KretaError("Ezen az eszközön nincs KRÉTA-belépés, a friss adatokhoz lépj be a KRÉTA-ban", 409, "nokreta"))
+        return fail_all(jobs, KretaError("Ezen az eszközön nincs KRÉTA-belépés, a friss adatokhoz lépj be a KRÉTA-ban", 409, "nokreta"))
     if _cooldown.get(uid, 0) > now:
-        return stale_or(KretaError("A KRÉTA lassít minket, próbáld később", 429, "cooldown"))
+        return fail_all(jobs, KretaError("A KRÉTA lassít minket, próbáld később", 429, "cooldown"))
 
-    u = db.one("SELECT inst FROM users WHERE id=?", (uid,))
-    url = f"https://{u['inst']}.e-kreta.hu/ellenorzo/V3/{ep}"
     with _lock(uid):
         # amíg vártunk a zárra, más szál már frissíthette
-        row2 = _cache_get(uid, ckey)
-        if row2 and row2["fetched_at"] > (row["fetched_at"] if row else 0):
-            return _wrap(row2)
-        gap = C.MIN_GAP + random.uniform(0.1, 0.6)
-        wait = _last_call.get(uid, 0) + gap - time.time()
+        pending = []
+        for j in jobs:
+            row2 = _cache_get(uid, j["ckey"])
+            if row2 and row2["fetched_at"] > (j["row"]["fetched_at"] if j["row"] else 0):
+                out[j["key"]] = _wrap(row2)
+            else:
+                pending.append(j)
+        if not pending:
+            return out
+        # két egymás utáni KÖTEG között továbbra is van szünet (a kötegen belül a kérések párhuzamosak)
+        wait = _last_call.get(uid, 0) + C.MIN_GAP + random.uniform(0.1, 0.6) - time.time()
         if wait > 0:
             time.sleep(wait)
         try:
-            for attempt in (1, 2):
-                token = _access(force_refresh=(attempt == 2))
-                r = requests.get(
-                    url, params=params, timeout=15,
-                    headers={"Authorization": f"Bearer {token}", "User-Agent": C.UA},
-                )
-                _last_call[uid] = time.time()
-                if r.status_code == 401 and attempt == 1:
-                    continue
-                break
-        except requests.RequestException as e:
-            print(f"[KRÉTA] {what}: hálózati hiba: {e}")
-            return stale_or(KretaError("A KRÉTA nem elérhető", 502, "net", str(e)))
+            resps = _get_all(pending, _access())
+            again = [i for i, r in enumerate(resps) if getattr(r, "status_code", 0) == 401]
+            if again:  # lejárt/visszavont token: egyszer megújítjuk, és csak a 401-es kéréseket ismételjük
+                for i, r in zip(again, _get_all([pending[i] for i in again], _access(force_refresh=True))):
+                    resps[i] = r
         except KretaError as e:
             if e.code == "relogin":
                 raise
-            return stale_or(e)
+            return fail_all(pending, e)
+        finally:
+            _last_call[uid] = time.time()
 
+    for j, r in zip(pending, resps):
+        out[j["key"]] = _result(uid, j, r, stale_or)
+    if any(getattr(r, "status_code", 0) == 401 for r in resps):
+        raise KretaError("Lejárt a belépés, jelentkezz be újra", 401, "relogin")
+    return out
+
+
+def _result(uid, job, r, stale_or):
+    """Egy KRÉTA-válasz feldolgozása: mentés a tárba, vagy hiba (ha van, a régebbi tárolt adattal)."""
+    what = job["what"]
+    if isinstance(r, Exception):
+        print(f"[KRÉTA] {what}: hálózati hiba: {r}")
+        return stale_or(job, KretaError("A KRÉTA nem elérhető", 502, "net", str(r)))
     if r.status_code in (429, 403):
         _cooldown[uid] = time.time() + C.COOLDOWN_429
         print(f"[KRÉTA] {what}: {r.status_code}, {C.COOLDOWN_429}s szünet")
-        return stale_or(KretaError("A KRÉTA lassít minket, próbáld később", 429, "cooldown"))
+        return stale_or(job, KretaError("A KRÉTA lassít minket, próbáld később", 429, "cooldown"))
     if r.status_code == 401:
-        raise KretaError("Lejárt a belépés, jelentkezz be újra", 401, "relogin")
+        return KretaError("Lejárt a belépés, jelentkezz be újra", 401, "relogin")
     if not r.ok:
-        print(f"[KRÉTA] {what}: {r.status_code} {url} -> {r.text[:300]}")
-        return stale_or(KretaError(f"A KRÉTA {r.status_code} hibát adott ({what})", 502, "kreta", r.text[:200]))
+        print(f"[KRÉTA] {what}: {r.status_code} {job['url']} -> {r.text[:300]}")
+        return stale_or(job, KretaError(f"A KRÉTA {r.status_code} hibát adott ({what})", 502, "kreta", r.text[:200]))
     try:
         body = r.text or "[]"
         json.loads(body)
     except ValueError:
-        return stale_or(KretaError("A KRÉTA érvénytelen választ adott", 502, "kreta"))
-    _cache_put(uid, ckey, body)
-    return _wrap(_cache_get(uid, ckey), cached=False)
+        return stale_or(job, KretaError("A KRÉTA érvénytelen választ adott", 502, "kreta"))
+    _cache_put(uid, job["ckey"], body)
+    return _wrap(_cache_get(uid, job["ckey"]), cached=False)
+
+
+def fetch(uid, what, params=None, force=False):
+    """Egy adat. Visszaad: {"data":..., "meta":{...}}. Hibánál KretaError."""
+    res = fetch_many(uid, [(what, what, params, force)])[what]
+    if isinstance(res, KretaError):
+        raise res
+    return res

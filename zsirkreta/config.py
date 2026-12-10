@@ -65,7 +65,9 @@ CACHE_TTL = {
     "szamonkeres": 15 * 60,
     "feljegyzesek": 30 * 60,
 }
-MIN_GAP = float(os.environ.get("KP_MIN_GAP", 1.0))        # két KRÉTA-hívás közti minimum (mp, felhasználónként)
+MIN_GAP = float(os.environ.get("KP_MIN_GAP", 1.0))        # két KRÉTA-kötegkérés közti minimum (mp, felhasználónként)
+PARALLEL = max(1, int(os.environ.get("KP_PARALLEL", 4)))   # egy frissítésen belül egyszerre legfeljebb ennyi KRÉTA-kérés (1 = egymás után)
+STAGGER = float(os.environ.get("KP_STAGGER", 0.15))        # a párhuzamos kérések indulása között ennyi mp (ne egyszerre csapódjanak be)
 FORCE_MIN_AGE = int(os.environ.get("KP_FORCE_MIN_AGE", 60))  # "Frissítés" gomb: legfeljebb percenként
 COOLDOWN_429 = int(os.environ.get("KP_COOLDOWN", 300))       # 429/403 után ennyi ideig nem hívjuk a KRÉTÁt
 STALE_MAX = 7 * 24 * 3600                                  # hiba esetén ennél régebbi adatot már nem mutatunk
