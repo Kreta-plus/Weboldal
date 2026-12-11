@@ -1,9 +1,40 @@
 """Alkalmazás-gyár: blueprintek, biztonsági fejlécek, hibakezelők."""
-from flask import Flask, jsonify, request, send_from_directory
+import gzip
+import hashlib
+import json
+import mimetypes
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import adminlog, db, monitoring, security, site
-from .config import PUBLIC_DIR, TRUST_PROXY
+from .config import PUBLIC_DIR, SW_ENABLED, TRUST_PROXY
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+# A service worker ezeket a fájlokat tárolja el az eszközön (a felület; adat nincs benne).
+SW_EXT = (".html", ".js", ".css", ".svg", ".png", ".otf", ".woff2", ".webmanifest")
+
+
+def _sw_source():
+    """A service worker kódja. A verzió a felület fájljainak tartalmából számolt hash: ha bármelyik fájl változik
+    (új kiadás), a böngésző új service workert lát, letölti az új fájlokat, és a következő indulástól azokat használja."""
+    if not SW_ENABLED:  # fejlesztéskor: a korábban telepített service worker törli magát és a tárolt fájlokat
+        return ("self.addEventListener('install', () => self.skipWaiting());\n"
+                "self.addEventListener('activate', (e) => e.waitUntil((async () => {\n"
+                "  for (const k of await caches.keys()) await caches.delete(k);\n"
+                "  await self.registration.unregister();\n"
+                "  for (const c of await self.clients.matchAll()) c.navigate(c.url);\n"
+                "})()));\n")
+    files, h = [], hashlib.sha256()
+    for f in sorted(PUBLIC_DIR.rglob("*")):
+        if f.is_file() and f.suffix in SW_EXT and f.name != "aszf.html":
+            rel = f.relative_to(PUBLIC_DIR).as_posix()
+            h.update(rel.encode() + b"\0" + f.read_bytes())
+            files.append("/" if rel == "index.html" else "/" + rel)
+    return (Path(__file__).with_name("sw.template.js")).read_text(encoding="utf-8") \
+        .replace("__VERSION__", h.hexdigest()[:12]).replace("__ASSETS__", json.dumps(files))
 
 
 def create_app():
@@ -13,6 +44,7 @@ def create_app():
     if TRUST_PROXY:  # a proxy mögötti valódi IP (belépési korlát), HTTPS (Secure süti) és host (CSRF-ellenőrzés)
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUST_PROXY, x_proto=TRUST_PROXY, x_host=TRUST_PROXY)
     db.init()
+    sw_js = _sw_source()  # induláskor egyszer (kiadáskor a szerver úgyis újraindul)
 
     from .blueprints.auth import bp as auth_bp
     from .blueprints.contact import bp as contact_bp
@@ -54,9 +86,28 @@ def create_app():
         )
         if request.path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
-        elif request.path.endswith((".html", ".js", ".css", "/", "/aszf")):
+            _gzip(resp)
+        elif request.path.endswith((".html", ".js", ".css", "/", "/aszf", ".webmanifest")):
             resp.headers["Cache-Control"] = "no-cache"
         return security.save_session(resp)  # belépés, token-megújítás: a munkamenet sütije
+
+    def _gzip(resp):
+        """Az API JSON-válaszai tömörítve mennek (a KRÉTA-adatok jól tömöríthetők: telefonos neten ez sokat gyorsít)."""
+        if (resp.status_code != 200 or resp.direct_passthrough or resp.mimetype != "application/json"
+                or "Content-Encoding" in resp.headers or "gzip" not in request.headers.get("Accept-Encoding", "")):
+            return
+        data = resp.get_data()
+        if len(data) < 1400:
+            return
+        resp.set_data(gzip.compress(data, 5))
+        resp.headers["Content-Encoding"] = "gzip"
+        resp.vary.add("Accept-Encoding")
+
+    @app.get("/sw.js")
+    def service_worker():
+        resp = Response(sw_js, mimetype="text/javascript")
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     @app.get("/")
     def index():

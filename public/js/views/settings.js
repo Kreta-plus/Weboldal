@@ -1,4 +1,4 @@
-import { S as ST, savePrefs, allSubjects, subjName, PALETTES, loadShared } from "../state.js";
+import { S as ST, savePrefs, allSubjects, subjName, PALETTES, loadShared, clearSnap } from "../state.js";
 import { post, put } from "../api.js";
 import { esc, toast, iso, fmtFull, fmtTime } from "../util.js";
 import { randomDisclaimer } from "../funny.js";
@@ -301,7 +301,7 @@ export async function render(root) {
       show(ex.message);
     }
   };
-  const out = (url) => async () => { await post(url); location.reload(); };
+  const out = (url) => async () => { await post(url); clearSnap(); location.reload(); };
   root.querySelector("#lo").onclick = out("/api/auth/logout");
   root.querySelector("#loa").onclick = out("/api/auth/logout-all");
   root.querySelector("#del").onclick = () => { if (confirm("Biztosan törlöd a fiókodat és az összes mentett adatot (beállítások, nevek)?")) out("/api/auth/account/delete")(); };

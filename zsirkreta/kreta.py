@@ -378,7 +378,7 @@ def fetch_many(uid, reqs):
         if not pending:
             return out
         # két egymás utáni KÖTEG között továbbra is van szünet (a kötegen belül a kérések párhuzamosak)
-        wait = _last_call.get(uid, 0) + C.MIN_GAP + random.uniform(0.1, 0.6) - time.time()
+        wait = _last_call.get(uid, 0) + C.MIN_GAP + random.uniform(0, 0.15) - time.time()
         if wait > 0:
             time.sleep(wait)
         try:

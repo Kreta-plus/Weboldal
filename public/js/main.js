@@ -5,6 +5,7 @@ import { esc, ago, toast, linkify, fmtWhen, fmtRange, fmtLeft } from "./util.js"
 import { renderLogin } from "./views/login.js";
 import { openBugReport } from "./bugreport.js";
 import { pageIn, pageOut } from "./transition.js";
+import { icon } from "./icons.js";
 
 const PRIMARY = ["dashboard", "grades", "timetable", "homework"]; // telefonon az alsó sávban; a többi a „Továbbiak” listában
 const VIEWS = {
@@ -37,12 +38,31 @@ const app = document.getElementById("app");
 let current = null;
 
 async function boot() {
+  // Azonnali indulás: ha ezen az eszközön van mentett állapot (hosszú belépésnél), a felület hálózat nélkül, rögtön
+  // kirajzolódik a legutóbbi adatokkal, és közben a háttérben ellenőrizzük a belépést és frissítünk.
+  let snap = St.readSnap();
+  if (snap && !document.getElementById("view")) {
+    Object.assign(S, { user: snap.me, site: snap.site, prefs: snap.prefs, raw: snap.raw, shared: snap.shared });
+    applyPrefs();
+    loaded = true;
+    shell();
+  }
   let me;
-  try { me = await get("/api/auth/me"); } catch { return showMsg("Nem érem el a szervert."); }
-  await loadSite();
-  if (!me.loggedIn) return renderLogin(app, boot);
+  try { [me] = await Promise.all([get("/api/auth/me"), loadSite()]); } catch {
+    if (snap) { note = "nincs kapcsolat a szerverrel, a legutóbbi adatok"; setStatus(); return; }
+    return showMsg("Nem érem el a szervert.");
+  }
+  if (!me.loggedIn) { St.clearSnap(); return renderLogin(app, boot); }
+  if (snap && snap.me?.id !== me.user.id) { St.clearSnap(); Object.assign(S, { raw: {}, shared: { items: [], membership: null }, weekCache: {} }); snap = null; }
   S.user = me.user;
   if (S.site.maintenance && !S.user.admin) return showMaintenance(S.site.maintenanceText);
+  if (snap) {
+    renderNotices();
+    const before = JSON.stringify(S.prefs);
+    loadPrefs().then(() => { if (JSON.stringify(S.prefs) !== before) { shell(); } }).catch(() => {});
+    await refresh(true, { auto: true }); // a szerver úgyis a tárolt adatot adja, ha a friss kérés túl korai
+    return;
+  }
   await loadPrefs();
   loaded = false;
   shell();
@@ -113,21 +133,32 @@ function shell() {
   current = VIEWS[hash] && shown(hash) ? hash : S.prefs.startView || "dashboard";
   const bugBtn = S.site.feedbackEnabled === false ? "" : `<button class="bug-btn" data-bug><span class="ic">📣</span>Hiba / ötlet</button>`;
   const link = (k, cls = "") => { const [l, ic] = VIEWS[k]; return `<a data-v="${k}" href="#${k}" class="${cls}"><span class="ic">${ic}</span>${l}</a>`; };
+  // telefonos alsó sáv és Továbbiak lap: vonalas ikonok
+  const tab = (k, cls = "") => `<a data-v="${k}" href="#${k}" class="${cls}"><span class="ic">${icon(k)}</span><span class="lbl">${VIEWS[k][0]}</span></a>`;
+  const bugTile = S.site.feedbackEnabled === false ? "" : `<button class="bug-btn" data-bug><span class="ic">${icon("bug")}</span><span class="lbl">Hiba / ötlet</span></button>`;
   app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="/img/logo.svg" alt="">Fecnify</div>
     <nav class="side-nav" aria-label="Menü">${link("dashboard")}
       ${GROUPS.map(([id, title, keys]) => `<div class="grp ${closedGroups().has(id) ? "" : "open"}" data-g="${id}">
         <button class="grp-h" aria-expanded="${!closedGroups().has(id)}"><span>${title}</span><span class="chev" aria-hidden="true">›</span></button>
         <div class="grp-b">${keys.map((k) => link(k)).join("")}</div></div>`).join("")}
       <div class="side-foot">${[...FOOT, "dev"].filter(shown).map((k) => link(k)).join("")}${bugBtn}</div></nav>
-    <nav class="nav">${Object.keys(VIEWS).filter(shown).map((k) => link(k, PRIMARY.includes(k) ? "" : "sec")).join("")}
-      <button class="more-btn" id="more" aria-expanded="false"><span class="ic">⋯</span>Továbbiak</button></nav>
+    <nav class="nav" aria-label="Fő menü">${PRIMARY.map((k) => tab(k)).join("")}
+      <button class="more-btn" id="more" aria-expanded="false"><span class="ic">${icon("more")}</span><span class="lbl">Továbbiak</span></button></nav>
     <div class="me"><div class="avatar">${esc(S.prefs.emoji || "🎓")}</div><div class="grow"><b>${esc(shownName())}</b><div class="small muted" id="fresh"></div></div>
       <button class="btn sm" id="sync" title="Frissítés"><span>⟳</span></button></div></aside>
     <div class="sync-pill" id="syncpill" hidden><span class="spin">⟳</span> Frissítés…</div>
-    <div class="more-sheet" id="sheet" hidden>${Object.keys(VIEWS).filter((k) => !PRIMARY.includes(k) && shown(k)).map((k) => link(k)).join("")}${bugBtn}</div>
-    <main class="main"><div class="notices" id="notices"></div><div id="view"></div></main></div>`;
+    <div class="appbar" id="appbar" aria-hidden="true"><b id="abtitle"></b></div>
+    <div class="ptr" id="ptr" aria-hidden="true">${icon("refresh")}</div>
+    <div class="sheet-back" id="sheetback" hidden></div>
+    <div class="more-sheet" id="sheet" hidden role="dialog" aria-label="Továbbiak"><div class="grabber" aria-hidden="true"></div>
+      <div class="sheet-grid">${Object.keys(VIEWS).filter((k) => !PRIMARY.includes(k) && shown(k)).map((k) => tab(k)).join("")}${bugTile}</div></div>
+    <main class="main"><header class="apphead"><div class="grow"><h1 id="ahtitle">${esc(VIEWS[current][0])}</h1><div class="ah-s" id="freshm"></div></div>
+        <button class="ah-btn" id="syncm" aria-label="Frissítés">${icon("refresh")}</button>
+        <a class="ah-av" href="#settings" aria-label="Beállítások">${esc(S.prefs.emoji || "🎓")}</a></header>
+      <div class="notices" id="notices"></div><div id="view"></div></main></div>`;
   renderNotices();
   document.getElementById("sync").onclick = () => refresh(true);
+  document.getElementById("syncm").onclick = () => refresh(true);
   document.querySelectorAll("[data-bug]").forEach((b) => (b.onclick = () => openBugReport()));
   document.querySelectorAll(".grp-h").forEach((b) => (b.onclick = () => {
     const g = b.parentElement, open = !g.classList.contains("open"), closed = closedGroups();
@@ -135,12 +166,37 @@ function shell() {
     open ? closed.delete(g.dataset.g) : closed.add(g.dataset.g);
     try { localStorage.setItem(GROUP_KEY, JSON.stringify([...closed])); } catch {}
   }));
-  const sheet = document.getElementById("sheet"), more = document.getElementById("more");
-  const setSheet = (open) => { sheet.hidden = !open; more.setAttribute("aria-expanded", open); };
+  const sheet = document.getElementById("sheet"), more = document.getElementById("more"), back = document.getElementById("sheetback");
+  const setSheet = (open) => { sheet.hidden = back.hidden = !open; sheet.style.transform = ""; more.setAttribute("aria-expanded", open); };
   more.onclick = (e) => { e.stopPropagation(); setSheet(sheet.hidden); };
-  sheet.onclick = () => setSheet(false);
-  document.addEventListener("click", (e) => { if (!sheet.hidden && !sheet.contains(e.target)) setSheet(false); });
+  sheet.onclick = (e) => { if (e.target.closest("a, button")) setSheet(false); };
+  back.onclick = () => setSheet(false);
+  // a lap lefelé húzva bezárul, mint egy natív alsó lap
+  let sy = null;
+  sheet.addEventListener("touchstart", (e) => { sy = e.touches[0].clientY; }, { passive: true });
+  sheet.addEventListener("touchmove", (e) => { if (sy != null) sheet.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - sy)}px)`; }, { passive: true });
+  sheet.addEventListener("touchend", (e) => { if (sy == null) return; const dy = e.changedTouches[0].clientY - sy; sy = null; dy > 70 ? setSheet(false) : (sheet.style.transform = ""); });
+  watchTitle();
   show("enter");
+}
+
+// Telefonon a fejléc címe az aktuális oldal címe (az oldal saját nagy címe helyett); görgetéskor egy kis,
+// elmosott sáv jelenik meg felül ugyanezzel a címmel.
+let titleObs = null, barObs = null;
+function watchTitle() {
+  const view = document.getElementById("view"), t = document.getElementById("ahtitle"), b = document.getElementById("abtitle"), bar = document.getElementById("appbar");
+  const sync = () => {
+    const h = view.querySelector(".topbar h1"), text = (h?.textContent || VIEWS[current]?.[0] || "").trim();
+    if (t.textContent !== text) t.textContent = text;
+    if (b.textContent !== text) b.textContent = text;
+    document.body.dataset.view = current;
+  };
+  titleObs?.disconnect(); barObs?.disconnect();
+  titleObs = new MutationObserver(sync);
+  titleObs.observe(view, { childList: true, subtree: true });
+  barObs = new IntersectionObserver(([e]) => bar.classList.toggle("show", !e.isIntersecting && e.boundingClientRect.top < 0));
+  barObs.observe(t);
+  sync();
 }
 
 // Oldalváltás iránya a látható menü sorrendje szerint (telefonon alsó sáv + Továbbiak, asztalon az oldalsáv).
@@ -207,6 +263,7 @@ async function refresh(force, { auto = false } = {}) {
   let r = null;
   try {
     r = await loadBundle(force);
+    St.saveSnap(); // a következő indulás ebből rajzol azonnal
     loadSite().then(renderNotices); // a közlemény és a karbantartás változása is megjelenik a következő frissítéskor
     if (S.user.needsLogin !== !r.kreta) { S.user.needsLogin = !r.kreta; renderNotices(); }
     note = !r.kreta ? "nincs KRÉTA-kapcsolat, tárolt adat" : r.cooldown ? "a KRÉTA lassít, kicsit várunk" : r.stale ? "a KRÉTA nem elérhető, régebbi adat" : "";
@@ -267,13 +324,19 @@ async function rerender() {
 document.addEventListener("focusout", () => setTimeout(() => pendingRender && rerender(), 0));
 
 function setStatus() {
-  const el = document.getElementById("fresh"), btn = document.getElementById("sync"), pill = document.getElementById("syncpill");
+  const el = document.getElementById("fresh"), pill = document.getElementById("syncpill");
   if (!el) return;
   const f = freshest(), wait = Date.now() < nextAt;
-  el.textContent = syncing ? "Frissítés…" : [note || (f ? `frissítve ${ago(f)}` : ""), autoAt > Date.now() ? `újra ${secs(autoAt)} mp múlva` : ""].filter(Boolean).join(" · ");
-  btn.disabled = syncing || wait;
-  btn.classList.toggle("spin", syncing);
-  btn.title = syncing ? "Frissítés…" : wait ? `Frissítés ${secs(nextAt)} mp múlva lehet újra` : "Frissítés";
+  const text = syncing ? "Frissítés…" : [note || (f ? `frissítve ${ago(f)}` : ""), autoAt > Date.now() ? `újra ${secs(autoAt)} mp múlva` : ""].filter(Boolean).join(" · ");
+  el.textContent = text;
+  const m = document.getElementById("freshm");
+  if (m && m.textContent !== text) m.textContent = text;
+  for (const btn of [document.getElementById("sync"), document.getElementById("syncm")]) {
+    if (!btn) continue;
+    btn.disabled = syncing || wait;
+    btn.classList.toggle("spin", syncing);
+    btn.title = syncing ? "Frissítés…" : wait ? `Frissítés ${secs(nextAt)} mp múlva lehet újra` : "Frissítés";
+  }
   pill.hidden = !syncing;
 }
 setInterval(() => !document.hidden && setStatus(), 1000);
@@ -284,11 +347,84 @@ window.addEventListener("hashchange", () => {
 });
 window.addEventListener("kp:auth", () => {
   stopAuto();
+  St.clearSnap();
   if (!document.querySelector(".login-wrap")) {
     toast("Lejárt a belépés, jelentkezz be újra");
     setTimeout(() => renderLogin(app, boot), 600);
   }
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => S.prefs.theme === "auto" && applyPrefs());
+
+// ---------- húzásos frissítés (telefonon) ----------
+// A lap tetején lefelé húzva megjelenik a frissítés jel; elég messzire húzva és elengedve frissít.
+// A böngésző saját lehúzós újratöltését a CSS kikapcsolja (overscroll-behavior), így ez az egyetlen.
+{
+  const phone = matchMedia("(max-width: 800px)"), P = { on: false, y0: 0, x0: 0, d: 0, armed: false, moved: false }, LIMIT = 64;
+  const el = () => document.getElementById("ptr");
+  const blocked = (t) => {
+    if (document.querySelector(".modal-bg, .more-sheet:not([hidden]), .pk-full, .story")) return true;
+    for (let n = t; n && n !== document.body; n = n.parentElement) if (n.scrollTop > 0) return true; // belső görgethető lista
+    return false;
+  };
+  addEventListener("touchstart", (e) => {
+    P.on = phone.matches && scrollY <= 0 && e.touches.length === 1 && !syncing && !!document.getElementById("view") && !blocked(e.target);
+    if (!P.on) return;
+    P.y0 = e.touches[0].clientY; P.x0 = e.touches[0].clientX; P.d = 0; P.armed = false; P.moved = false;
+  }, { passive: true });
+  addEventListener("touchmove", (e) => {
+    if (!P.on) return;
+    const dy = e.touches[0].clientY - P.y0, dx = e.touches[0].clientX - P.x0;
+    if (!P.moved) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) { P.on = false; return; } // felfelé vagy oldalra: nem frissítés
+      P.moved = true;
+    }
+    const p = el(); if (!p) return;
+    P.d = Math.min(Math.max(0, dy) * 0.5, 96);
+    p.style.transition = "none";
+    p.style.opacity = Math.min(1, P.d / 40);
+    p.style.transform = `translate(-50%, ${P.d}px) rotate(${P.d * 4}deg)`;
+    const ready = P.d >= LIMIT;
+    p.classList.toggle("ready", ready);
+    if (ready && !P.armed) navigator.vibrate?.(8);
+    P.armed = ready;
+  }, { passive: true });
+  addEventListener("touchend", async () => {
+    if (!P.on) return;
+    P.on = false;
+    const p = el(); if (!p || !P.moved) return;
+    p.style.transition = "";
+    if (P.armed) {
+      p.classList.add("busy");
+      p.style.transform = `translate(-50%, ${LIMIT}px)`;
+      await refresh(true);
+    }
+    p.classList.remove("busy", "ready");
+    p.style.transform = ""; p.style.opacity = "";
+  });
+}
+
+// ---------- service worker: a felület fájljai az eszközön, így az app azonnal indul ----------
+// Az adatok (/api/) sosem kerülnek bele, azok mindig a szerverről jönnek. Új verziónál a háttérben letölti az újat,
+// és amikor az app a háttérbe kerül (és nincs félig kitöltött mező), átvált rá.
+if ("serviceWorker" in navigator && (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || localStorage.getItem("kp_sw") === "1")) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloadOnHide = false, checked = Date.now();
+  const typing = () => [...document.querySelectorAll("textarea, input:not([type]), input[type=text], input[type=email], input[type=search]")].some((i) => i.value && i.value !== i.defaultValue);
+  const reload = () => { if (!typing()) location.reload(); };
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloadOnHide) return; // az első telepítés nem frissítés
+    reloadOnHide = true;
+    if (document.hidden) reload();
+  });
+  navigator.serviceWorker.register("/sw.js").then((reg) => {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (reloadOnHide) reload();
+        else if (reg.waiting && navigator.serviceWorker.controller && !typing()) reg.waiting.postMessage("skip");
+      } else if (Date.now() - checked > 30 * 60e3) { checked = Date.now(); reg.update().catch(() => {}); }
+    });
+  }).catch(() => {});
+}
 
 boot();

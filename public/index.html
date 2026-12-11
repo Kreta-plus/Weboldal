@@ -6,6 +6,20 @@
   <meta name="theme-color" content="#221a15">
   <title>Fecnify</title>
   <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+  <!-- telepíthető app (kezdőképernyő): böngészősáv nélkül, saját ikonnal -->
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Fecnify">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <!-- a fő modulok rögtön, párhuzamosan töltődnek (nem egymás után, ahogy az importok kiderülnek) -->
+  <link rel="modulepreload" href="/js/main.js">
+  <link rel="modulepreload" href="/js/state.js">
+  <link rel="modulepreload" href="/js/api.js">
+  <link rel="modulepreload" href="/js/util.js">
+  <link rel="modulepreload" href="/js/icons.js">
+  <link rel="modulepreload" href="/js/transition.js">
   <link rel="stylesheet" href="/css/app.css">
   <style id="user-css"></style>
 </head>

@@ -135,6 +135,28 @@ export function allTeachers() {
   return [...s].sort((a, b) => a.localeCompare(b, "hu"));
 }
 
+// ---------- azonnali indulás: mentett állapot ezen az eszközön ----------
+// A legutóbbi adatok, beállítások és oldalbeállítások, hogy a következő megnyitáskor hálózat nélkül, rögtön
+// kirajzolódjon a felület. Csak hosszú belépésnél (legalább 3 napig érvényes), hogy közös gépen ne maradjon itt adat;
+// kilépéskor, lejárt belépésnél és fiókváltáskor törlődik.
+const SNAP_KEY = "kp_snap_v1";
+export function readSnap() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SNAP_KEY) || "null");
+    if (!s || !s.me || (s.exp && s.exp * 1000 < Date.now())) return null;
+    return s;
+  } catch { return null; }
+}
+export function saveSnap() {
+  const u = S.user, exp = u?.session?.expires || null;
+  if (!u || !Object.keys(S.raw).length || (exp && exp * 1000 - Date.now() < 3 * 864e5)) return clearSnap();
+  try {
+    const raw = Object.fromEntries(Object.entries(S.raw).filter(([, v]) => v && !v.error));
+    localStorage.setItem(SNAP_KEY, JSON.stringify({ me: u, exp, site: S.site, prefs: S.prefs, raw, shared: S.shared, at: Date.now() }));
+  } catch { clearSnap(); } // betelt a tárhely: inkább nincs mentett állapot
+}
+export function clearSnap() { try { localStorage.removeItem(SNAP_KEY); } catch {} }
+
 // ---------- beállítások ----------
 let timer, rev = 0;
 export function savePrefs(patch, { silent = true } = {}) {
@@ -146,6 +168,7 @@ export function savePrefs(patch, { silent = true } = {}) {
     try {
       const saved = await put("/api/prefs", S.prefs);
       if (my === rev) S.prefs = saved; // ha közben újabb változás jött, a régi válasz nem írhatja felül (az újat a saját mentése küldi)
+      saveSnap();
       if (!silent) U.toast("Mentve");
     } catch (e) { U.toast("Mentés sikertelen: " + e.message); }
   }, 450);
