@@ -82,6 +82,8 @@ def login():
         uid = kreta.save_user(inst, user, j)
     except kreta.ClosedError:
         return jsonify(error=CLOSED_ERROR, code="closed"), 403
+    except kreta.KretaError as e:
+        return jsonify(error=e.msg, code=e.code), e.status
     return blocked_error(uid) or _start(uid, d, j)
 
 
@@ -348,7 +350,9 @@ def link_finish():
         return jsonify(error="A kód beváltása nem sikerült. Kattints újra a „Belépés a KRÉTA-ban” gombra.", detail=j.get("error_description") or j.get("error")), 401
     inst = (d.get("inst") or "").strip()
     try:
-        uid = kreta.save_user(inst or "?", None, j)
+        uid = kreta.save_user(inst, None, j)
     except kreta.ClosedError:
         return jsonify(error=CLOSED_ERROR, code="closed"), 403
+    except kreta.KretaError as e:
+        return jsonify(error=e.msg, code=e.code), e.status
     return blocked_error(uid) or _start(uid, d, j)

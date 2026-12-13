@@ -195,8 +195,14 @@ def save_user(inst, username, j):
     """A fiók felvétele vagy frissítése. A tokenek nem ide kerülnek, hanem a munkamenet sütijébe.
     Ha az új fiókok fogadása ki van kapcsolva, új fióknál ClosedError."""
     claims = jwt_claims(j["access_token"])
-    inst = claims.get("kreta:institute_code") or inst
+    inst = claims.get("kreta:institute_code") or inst  # a kulcs képzése ugyanaz, mint eddig (a meglévő fiókok kulcsa ne változzon)
     sub = claims.get("sub") or (username or "").lower()
+    # A fiók kulcsa egyértelműen egy diákot jelöljön: üres azonosítóval („iskola:”) vagy ismeretlen iskolával („?:…”)
+    # több diák ugyanabba a fiókba kerülne (egymás adataival, beállításaival, jogaival).
+    if not str(sub).strip() or not str(inst or "").strip() or inst == "?":
+        print(f"[KRÉTA] a tokenből nem derül ki, ki lépett be: claims={sorted(claims)}")
+        raise KretaError("A KRÉTA nem adta meg, ki lépett be, ezért a belépés biztonsági okból nem folytatható. "
+                         "Próbáld újra, vagy lépj be másik módon.", 502, "identity")
     ukey = f"{inst}:{sub}"
     now = time.time()
     row = db.one("SELECT id FROM users WHERE ukey=?", (ukey,))
