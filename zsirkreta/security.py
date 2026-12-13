@@ -116,6 +116,25 @@ def _unpack(raw):
     return sess if isinstance(sess, dict) and isinstance(sess.get("u"), int) else None
 
 
+def account_tag(row):
+    """A fiók ujjlenyomata a munkamenetben: a szám-azonosító mellett ez köti a munkamenetet a fiókhoz.
+    Ha ugyanaz az id később egy másik fiókhoz kerül (pl. újra létrehozott vagy visszaállított adatbázis), a régi süti
+    nem nyitja meg a másik diák fiókját."""
+    return hashlib.sha256(f"{row['ukey']}\0{float(row['created']):.6f}".encode()).hexdigest()[:20]
+
+
+def _same_account(sess, row):
+    if "a" in sess:
+        return hmac.compare_digest(str(sess["a"]), account_tag(row))
+    # ujjlenyomat előtti munkamenet: csak akkor érvényes, ha nem régebbi a fióknál (különben egy korábbi, azonos id-jű fiókhoz
+    # készült), és ilyenkor megkapja az ujjlenyomatot
+    if not isinstance(sess.get("c"), (int, float)) or sess["c"] + 1 < row["created"]:
+        return False
+    sess["a"] = account_tag(row)
+    session_changed()
+    return True
+
+
 def _rt_key(rt):
     return hashlib.sha256(rt.encode()).hexdigest()
 
@@ -132,8 +151,10 @@ def begin_session(user_id, keep, tokens=None):
     """Új belépés: a válaszban kimegy a süti. keep: a SESSION_CHOICES egyik kulcsa."""
     keep = keep if keep in SESSION_CHOICES else SESSION_DEFAULT
     now = int(time.time())
-    row = db.one("SELECT gen FROM users WHERE id=?", (user_id,))
+    row = db.one("SELECT gen, ukey, created FROM users WHERE id=?", (user_id,))
     sess = {"u": user_id, "g": row["gen"] if row else 0, "c": now, "k": keep, "e": now + SESSION_CHOICES[keep] if SESSION_CHOICES[keep] else 0}
+    if row:
+        sess["a"] = account_tag(row)
     if tokens:
         sess.update(token_fields(tokens))
     g.sess, g.sess_dirty, g.sess_end = sess, True, False
@@ -282,6 +303,9 @@ def load_session():
         return None
     row = db.one("SELECT * FROM users WHERE id=?", (sess["u"],))
     if not row or row["gen"] != sess.get("g", 0):  # törölt fiók, vagy „kilépés mindenhonnan” óta régi süti
+        return None
+    if not _same_account(sess, row):  # az id azóta egy másik fiókhoz tartozik
+        g.sess_end = True  # a régi sütit / tokent töröljük
         return None
     if row["blocked"]:  # letiltott fiók (a letiltás a számlálót is lépteti, ez csak biztonsági háló)
         return None
