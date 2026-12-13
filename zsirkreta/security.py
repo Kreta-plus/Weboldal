@@ -1,4 +1,5 @@
-"""Titkosítás, munkamenetek (titkosított sütiben), e-mailes jelszó, fejlesztői jog, belépési korlát, CSRF-védelem."""
+"""Titkosítás, munkamenetek (titkosított sütiben vagy a telefonos app Bearer-tokenjében), e-mailes jelszó, fejlesztői jog,
+belépési korlát, CSRF-védelem."""
 import base64
 import hashlib
 import hmac
@@ -16,6 +17,10 @@ from . import db
 from .config import ADMIN_EMAILS, KEY_PATH, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW, SESSION_CHOICES, SESSION_DEFAULT
 
 COOKIE = "kp_sid"
+# Telefonos app: ugyanaz a titkosított munkamenet, de süti helyett az Authorization: Bearer <token> fejlécben jön, és ha a
+# szerver megújítja (belépés, KRÉTA-token csere, lejárat csúsztatása), a válasz X-KP-Session fejlécében megy vissza az új.
+# A belépő kérések a X-KP-Client: mobile fejléccel kérnek tokent süti helyett. Lásd docs/API.md.
+TOKEN_HEADER = "X-KP-Session"
 _fernet = None
 
 
@@ -168,8 +173,22 @@ def drop_tokens(sess):
     session_changed()
 
 
+def _bearer():
+    """A telefonos app tokenje az Authorization fejlécből, ha van."""
+    auth = request.headers.get("Authorization", "")
+    return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+
+def is_mobile():
+    """Telefonos app (vagy más nem böngészős kliens): a munkamenet tokenként jár, nem sütiként."""
+    return bool(_bearer()) or request.headers.get("X-KP-Client", "").lower() == "mobile"
+
+
 def save_session(resp):
-    """A kérés végén: belépésnél, token-megújításnál vagy a lejárat csúsztatásánál kiírja, kilépésnél törli a sütit."""
+    """A kérés végén: belépésnél, token-megújításnál vagy a lejárat csúsztatásánál kiírja, kilépésnél törli a sütit.
+    Telefonos appnál süti helyett az X-KP-Session válaszfejlécben megy ki az új token (kilépéskor üresen)."""
+    if is_mobile():
+        return _save_token(resp)
     if g.get("sess_end"):
         resp.delete_cookie(COOKIE, path="/", httponly=True, samesite="Lax", secure=request.is_secure)
         return resp
@@ -192,6 +211,19 @@ def save_session(resp):
     return resp
 
 
+def _save_token(resp):
+    if g.get("sess_end"):
+        resp.headers[TOKEN_HEADER] = ""  # kilépés: az app törölje a tárolt tokent
+        return resp
+    sess = g.get("sess")
+    if sess and g.get("sess_dirty"):
+        sess["w"] = int(time.time())
+        resp.headers[TOKEN_HEADER] = _pack(sess)
+        if sess.get("e"):
+            resp.headers[TOKEN_HEADER + "-Expires"] = str(sess["e"])
+    return resp
+
+
 _NONE = object()
 
 
@@ -201,7 +233,7 @@ def load_session():
     if cached is not _NONE:
         return cached
     g._user = None
-    raw = request.cookies.get(COOKIE)
+    raw = _bearer() or request.cookies.get(COOKIE)
     sess = _unpack(raw) if raw else None
     now = time.time()
     if not sess or (sess.get("e") and sess["e"] < now):

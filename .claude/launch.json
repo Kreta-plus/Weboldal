@@ -16,7 +16,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "KP_ENV=development KP_DATA=data/preview KP_GLITCHTIP_DSN= .venv/bin/python -c \"from zsirkreta import create_app; create_app().run(host='127.0.0.1', port=3006, threaded=True)\""
+        "KP_ENV=development KP_DATA=data/preview KP_DB_SCHEMA=preview KP_GLITCHTIP_DSN= .venv/bin/python -c \"from zsirkreta import create_app; create_app().run(host='127.0.0.1', port=3006, threaded=True)\""
       ],
       "port": 3006,
       "autoPort": false
@@ -38,7 +38,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "cd tanar && KT_DATA=/tmp/claude-1001/ktdata ../.venv/bin/python -c \"from kreta_tanar import create_app; create_app().run(host='127.0.0.1', port=3101, threaded=True)\""
+        "cd tanar && KT_DATA=/tmp/claude-1001/ktdata KT_DB_SCHEMA=tanar_preview ../.venv/bin/python -c \"from kreta_tanar import create_app; create_app().run(host='127.0.0.1', port=3101, threaded=True)\""
       ],
       "port": 3101,
       "autoPort": false

@@ -1,4 +1,6 @@
 """Alkalmazás-gyár (tanári verzió): blueprintek, biztonsági fejlécek, hibakezelők."""
+import time
+
 from flask import Flask, jsonify, request, send_from_directory
 
 from . import db, monitoring, security
@@ -70,5 +72,5 @@ def create_app():
         return jsonify(error="Szerverhiba"), 500
 
     security.purge_expired()
-    db.run("DELETE FROM pending_ops WHERE created < strftime('%s','now') - 86400")
+    db.run("DELETE FROM pending_ops WHERE created < ?", (time.time() - 86400,))
     return app

@@ -137,10 +137,10 @@ def demo_login():
     security.record_attempt(key)
     now = time.time()
     db.run("DELETE FROM users WHERE inst=? AND created<?", (C.DEMO_INST, now - 7 * 86400))
-    uid = db.run(
+    uid = db.insert(
         "INSERT INTO users(ukey,inst,username,name,created,last_login) VALUES(?,?,?,?,?,?)",
         (f"demo:{secrets.token_hex(8)}", C.DEMO_INST, "teszt", None, now, now),
-    ).lastrowid
+    )
     return _start(uid, d)
 
 

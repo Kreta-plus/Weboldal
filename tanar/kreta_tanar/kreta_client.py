@@ -178,8 +178,8 @@ def save_user(inst, username, j):
     if row:
         db.run("UPDATE users SET inst=?, username=?, last_login=? WHERE id=?", (inst, username, now, row["id"]))
         return row["id"]
-    return db.run("INSERT INTO users(ukey,inst,username,name,created,last_login) VALUES(?,?,?,?,?,?)",
-                  (ukey, inst, username, claims.get("name"), now, now)).lastrowid
+    return db.insert("INSERT INTO users(ukey,inst,username,name,created,last_login) VALUES(?,?,?,?,?,?)",
+                     (ukey, inst, username, claims.get("name"), now, now))
 
 
 # ---------- tokenek (a kérés munkamenetéből, azaz a sütiből) ----------

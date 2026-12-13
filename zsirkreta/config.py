@@ -1,5 +1,6 @@
 """Beállítások. Minden felülírható környezeti változóval."""
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -15,16 +16,28 @@ DATA_DIR = Path(os.environ.get("KP_DATA", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PUBLIC_DIR = BASE_DIR / "public"
 
-DB_PATH = DATA_DIR / "zsirkreta.db"
-# a régi (KRÉTA Plusz nevű) adatbázist átnevezzük, hogy a fiókok és beállítások megmaradjanak
-if not DB_PATH.exists() and (DATA_DIR / "kreta_plusz.db").exists():
-    try:
-        for ext in ("", "-wal", "-shm"):
-            old = DATA_DIR / f"kreta_plusz.db{ext}"
-            if old.exists():
-                old.rename(DATA_DIR / f"zsirkreta.db{ext}")
-    except OSError:  # egy még futó régi szerver fogja a fájlt: addig a régi néven használjuk
-        DB_PATH = DATA_DIR / "kreta_plusz.db"
+# --- Adatbázis: PostgreSQL. A kapcsolat adatai a .env fájlban (vagy környezeti változóban), mintának lásd: .env.example ---
+#   KP_DB_HOST, KP_DB_PORT, KP_DB_NAME, KP_DB_USER, KP_DB_PASSWORD (kötelezők, a port alapból 5432)
+#   KP_DB_SCHEMA (alapból public), KP_DB_SSLMODE (alapból prefer), KP_DB_POOL (egyszerre legfeljebb ennyi kapcsolat, alapból 10)
+def _db_config(prefix, fallback=None, schema="public"):
+    """A PostgreSQL-kapcsolat adatai; ha valami hiányzik, érthető hibaüzenettel áll le."""
+    def get(name, default=None):
+        v = os.environ.get(f"{prefix}{name}")
+        if (v is None or v == "") and fallback:
+            v = os.environ.get(f"{fallback}{name}")
+        return default if v is None or v == "" else v
+    cfg = {"host": get("DB_HOST"), "port": get("DB_PORT", "5432"), "name": get("DB_NAME"), "user": get("DB_USER"),
+           "password": get("DB_PASSWORD"), "schema": os.environ.get(f"{prefix}DB_SCHEMA") or schema,
+           "sslmode": get("DB_SSLMODE", "prefer"), "pool": max(2, int(get("DB_POOL", "10")))}
+    missing = [f"{prefix}DB_{k.upper()}" for k in ("host", "name", "user", "password") if not cfg[k]]
+    if missing:
+        raise SystemExit(f"[adatbázis] Hiányzik a .env fájlból: {', '.join(missing)}. Mintának lásd a .env.example fájlt.")
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", cfg["schema"]):
+        raise SystemExit(f"[adatbázis] Érvénytelen séma ({prefix}DB_SCHEMA): kisbetűk, számok és _ lehetnek benne.")
+    return cfg
+
+
+DB = _db_config("KP_")
 KEY_PATH = DATA_DIR / "secret.key"
 
 # --- KRÉTA ---

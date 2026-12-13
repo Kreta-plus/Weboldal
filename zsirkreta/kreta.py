@@ -205,10 +205,10 @@ def save_user(inst, username, j):
     elif not site.get()["newAccountsEnabled"]:
         raise ClosedError()
     else:
-        uid = db.run(
+        uid = db.insert(
             "INSERT INTO users(ukey,inst,username,created,last_login) VALUES(?,?,?,?,?)",
             (ukey, inst, username, now, now),
-        ).lastrowid
+        )
     return uid
 
 

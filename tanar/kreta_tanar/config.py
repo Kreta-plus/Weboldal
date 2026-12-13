@@ -1,14 +1,44 @@
 """Beállítások (tanári verzió). Minden felülírható környezeti változóval."""
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Helyi titkok (adatbázis-jelszó, Discord webhook) a gitből kimaradó .env fájlból: előbb a tanar/.env, aztán a
+# fő mappa .env fájlja (a diák verzióval közös); a valódi környezeti változó mindig erősebb.
+for _env_file in (BASE_DIR / ".env", BASE_DIR.parent / ".env"):
+    if _env_file.is_file():
+        for _line in _env_file.read_text(encoding="utf-8").splitlines():
+            _k, _sep, _v = _line.partition("=")
+            if _sep and _k.strip() and not _k.strip().startswith("#"):
+                os.environ.setdefault(_k.strip(), _v.strip().strip("'\""))
 DATA_DIR = Path(os.environ.get("KT_DATA", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PUBLIC_DIR = BASE_DIR / "public"
 
-DB_PATH = DATA_DIR / "kreta_tanar.db"
+
+# --- Adatbázis: PostgreSQL. A KT_DB_* változók, ha nincsenek megadva, a diák verzió KP_DB_* értékeit veszik át,
+# így a két verzió ugyanabban az adatbázisban lehet: a tanári táblák külön sémában vannak (KT_DB_SCHEMA, alapból „tanar”).
+def _db_config(prefix, fallback=None, schema="public"):
+    """A PostgreSQL-kapcsolat adatai; ha valami hiányzik, érthető hibaüzenettel áll le."""
+    def get(name, default=None):
+        v = os.environ.get(f"{prefix}{name}")
+        if (v is None or v == "") and fallback:
+            v = os.environ.get(f"{fallback}{name}")
+        return default if v is None or v == "" else v
+    cfg = {"host": get("DB_HOST"), "port": get("DB_PORT", "5432"), "name": get("DB_NAME"), "user": get("DB_USER"),
+           "password": get("DB_PASSWORD"), "schema": os.environ.get(f"{prefix}DB_SCHEMA") or schema,
+           "sslmode": get("DB_SSLMODE", "prefer"), "pool": max(2, int(get("DB_POOL", "10")))}
+    missing = [f"{prefix}DB_{k.upper()}" for k in ("host", "name", "user", "password") if not cfg[k]]
+    if missing:
+        raise SystemExit(f"[adatbázis] Hiányzik a .env fájlból: {', '.join(missing)}. Mintának lásd a .env.example fájlt.")
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", cfg["schema"]):
+        raise SystemExit(f"[adatbázis] Érvénytelen séma ({prefix}DB_SCHEMA): kisbetűk, számok és _ lehetnek benne.")
+    return cfg
+
+
+DB = _db_config("KT_", fallback="KP_", schema="tanar")
 KEY_PATH = DATA_DIR / "secret.key"
 
 # --- KRÉTA, tanári hozzáférés („Napló” API, V3) ---

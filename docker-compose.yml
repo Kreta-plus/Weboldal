@@ -1,10 +1,33 @@
 services:
+  # Adatbázis (PostgreSQL). A belépési adatai a mellette lévő .env fájlból jönnek (KP_DB_NAME, KP_DB_USER, KP_DB_PASSWORD).
+  # Kifelé nem érhető el, csak a konténereknek; ha a gépről is el akarod érni, vedd ki a ports elől a #-et.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${KP_DB_NAME:?Add meg a KP_DB_NAME-et a .env fájlban}
+      POSTGRES_USER: ${KP_DB_USER:?Add meg a KP_DB_USER-t a .env fájlban}
+      POSTGRES_PASSWORD: ${KP_DB_PASSWORD:?Add meg a KP_DB_PASSWORD-öt a .env fájlban}
+      TZ: Europe/Budapest
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+    volumes:
+      - fecnify-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   zsirkreta:
     build:
       context: .
       target: diak
     image: zsirkreta
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"   # csak a gépről érhető el; kifelé HTTPS-es proxy (pl. nginx, Caddy) mögé tedd
     environment:
@@ -15,11 +38,20 @@ services:
       KP_DISCORD_WEBHOOK: ${KP_DISCORD_WEBHOOK:-}  # titok: a compose a mellette lévő .env fájlból veszi
       KP_DEV_CODE: ${KP_DEV_CODE:-}                # titok: ezzel csatolhatók a fejlesztői e-mail címek
       # KP_DISCORD_INVITE: "https://discord.gg/..."  # a Kapcsolatok oldal meghívója
+      # adatbázis: a .env fájlból; a gép a compose-hálózaton „db” néven éri el
+      KP_DB_HOST: ${KP_DB_HOST_DOCKER:-db}
+      KP_DB_PORT: ${KP_DB_PORT_DOCKER:-5432}
+      KP_DB_NAME: ${KP_DB_NAME}
+      KP_DB_USER: ${KP_DB_USER}
+      KP_DB_PASSWORD: ${KP_DB_PASSWORD}
+      KP_DB_SCHEMA: ${KP_DB_SCHEMA:-public}
+      KP_DB_SSLMODE: ${KP_DB_SSLMODE:-prefer}
     volumes:
-      - zsirkreta-data:/data
+      - zsirkreta-data:/data      # a titkosítókulcs (secret.key) és a régi SQLite-adatbázis, ha volt
 
   # Tanári verzió: alapból nem indul el, csak ha kéred: docker compose up -d tanar
   # Csak a saját gépről érhető el; ne tedd ki az internetre, a tanári fiók sok diák adatához ad hozzáférést.
+  # Ugyanabban az adatbázisban van, mint a diák verzió, de külön sémában (KT_DB_SCHEMA, alapból „tanar”).
   tanar:
     build:
       context: .
@@ -27,6 +59,9 @@ services:
     image: zsirkreta-tanar
     profiles: ["tanar"]
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3100:3100"
     environment:
@@ -38,9 +73,17 @@ services:
       # KT_LIVE_OPS: "lesson.log,homework.add"   # csak a felsorolt műveletek mennek ki
       # KT_DEMO: "0"                             # teszt fiók kikapcsolása
       # KT_KRETA: "0"                            # valódi KRÉTA belépés kikapcsolása
+      KT_DB_HOST: ${KP_DB_HOST_DOCKER:-db}
+      KT_DB_PORT: ${KP_DB_PORT_DOCKER:-5432}
+      KT_DB_NAME: ${KT_DB_NAME:-${KP_DB_NAME}}
+      KT_DB_USER: ${KT_DB_USER:-${KP_DB_USER}}
+      KT_DB_PASSWORD: ${KT_DB_PASSWORD:-${KP_DB_PASSWORD}}
+      KT_DB_SCHEMA: ${KT_DB_SCHEMA:-tanar}
+      KT_DB_SSLMODE: ${KT_DB_SSLMODE:-prefer}
     volumes:
       - zsirkreta-tanar-data:/data
 
 volumes:
+  fecnify-pg:
   zsirkreta-data:
   zsirkreta-tanar-data:

@@ -69,8 +69,8 @@ def add():
         return jsonify(error="Túl sok felírás, próbáld később", code="throttle"), 429
     security.record_attempt(key)
     name = u["name"] or ("Teszt diák" if u["inst"] == demo.DEMO_INST else "")
-    rid = db.run("INSERT INTO shared_items(inst,scope,target,kind,subject,date,text,author_id,author_name,created) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                 (m["inst"], scope, target, kind, subject, date, text, u["id"], name, time.time())).lastrowid
+    rid = db.insert("INSERT INTO shared_items(inst,scope,target,kind,subject,date,text,author_id,author_name,created) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (m["inst"], scope, target, kind, subject, date, text, u["id"], name, time.time()))
     return jsonify(ok=True, item=_out(db.one("SELECT * FROM shared_items WHERE id=?", (rid,)), u["id"], security.is_admin(u)))
 
 

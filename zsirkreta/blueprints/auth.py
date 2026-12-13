@@ -7,7 +7,6 @@ import hmac
 import os
 import re
 import secrets
-import sqlite3
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -100,11 +99,28 @@ def demo_login():
     now = time.time()
     # a régi teszt fiókok törlődnek, kivéve amihez e-mail címet csatoltak (azt meg akarták tartani)
     db.run("DELETE FROM users WHERE inst=? AND created<? AND email IS NULL", (demo.DEMO_INST, now - 7 * 86400))
-    uid = db.run(
+    uid = db.insert(
         "INSERT INTO users(ukey,inst,username,name,created,last_login) VALUES(?,?,?,?,?,?)",
         (f"demo:{secrets.token_hex(8)}", demo.DEMO_INST, "teszt", "Teszt Elek", now, now),
-    ).lastrowid
+    )
     return _start(uid, d)
+
+
+API_VERSION = 1
+
+
+@bp.get("/info")
+def info():
+    """A telefonos app induláskor: az API verziója, a választható munkamenet-hosszak és a belépési módok.
+    A /api/auth/ alatt van, így karbantartás közben is elérhető."""
+    s = site.get()
+    return jsonify(
+        api=API_VERSION, name="Fecnify", terms="/aszf",
+        sessionChoices=list(C.SESSION_CHOICES), sessionDefault=C.SESSION_DEFAULT,
+        login={"kreta": True, "link": True, "email": s["emailLoginEnabled"], "demo": C.DEMO_ENABLED and s["demoEnabled"],
+               "newAccounts": s["newAccountsEnabled"]},
+        site=site.public(),
+    )
 
 
 @bp.get("/me")
@@ -199,7 +215,7 @@ def email_set():
     try:
         # a régi jelszóval titkosított token az új jelszóval már nem bontható ki: törlődik, és ha van token, újra mentjük
         db.run("UPDATE users SET email=?, pw_hash=?, admin=?, rt_wrap=NULL, wrap_salt=NULL WHERE id=?", (email, security.hash_pw(pw), admin, me["id"]))
-    except sqlite3.IntegrityError:  # közben valaki más csatolta ugyanezt
+    except db.UniqueViolation:  # közben valaki más csatolta ugyanezt
         return jsonify(error="Ez az e-mail cím már egy másik fiókhoz tartozik"), 409
     sess = security.current()
     kreta_ok = bool(sess and sess.get("rt"))
@@ -251,7 +267,8 @@ def link_start():
     for k in [k for k, v in _pending.items() if now - v[1] > 900]:
         _pending.pop(k, None)
     _pending[pid] = (verifier, now)
-    resp = make_response(jsonify(url=kreta.authorize_url(challenge, state)))
+    # a telefonos app süti nélkül dolgozik: a pid a válaszban is megjön, és a /link/finish törzsében visszaküldhető
+    resp = make_response(jsonify(url=kreta.authorize_url(challenge, state), pid=pid, redirectUri=C.REDIRECT_URI))
     resp.set_cookie("kp_pid", pid, httponly=True, samesite="Lax", path="/", max_age=900)
     return resp
 
@@ -259,7 +276,7 @@ def link_start():
 @bp.post("/link/finish")
 def link_finish():
     d = request.get_json(silent=True) or {}
-    pid = request.cookies.get("kp_pid", "")
+    pid = d.get("pid") if isinstance(d.get("pid"), str) and d.get("pid") else request.cookies.get("kp_pid", "")
     if pid not in _pending:
         return jsonify(error="Előbb kattints a „Belépés a KRÉTA-ban” gombra."), 400
     raw = (d.get("url") or "").strip()

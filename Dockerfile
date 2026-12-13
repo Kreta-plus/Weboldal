@@ -17,7 +17,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt "gunicorn>=26"
 
-# nem root felhasználóval fut; az adatbázis és a titkosítókulcs a /data kötetben marad meg
+# nem root felhasználóval fut; a titkosítókulcs a /data kötetben marad meg (az adatbázis a PostgreSQL-ben van)
 RUN useradd --system --uid 1000 --home-dir /app app \
     && mkdir -p /data && chown app:app /data
 VOLUME ["/data"]
@@ -30,6 +30,7 @@ FROM base AS tanar
 ENV KT_DATA=/data PORT=3100
 COPY tanar/kreta_tanar/ kreta_tanar/
 COPY tanar/public/ public/
+COPY automations/sqlite_to_postgres.py automations/
 USER app
 EXPOSE 3100
 # Egy worker kell: a linkes belépés és a teszt iskola zárai a memóriában vannak. A párhuzamosságot a szálak adják.
@@ -41,6 +42,7 @@ FROM base AS diak
 ENV KP_DATA=/data KP_ENV=production PORT=3000
 COPY zsirkreta/ zsirkreta/
 COPY public/ public/
+COPY automations/sqlite_to_postgres.py automations/
 USER app
 EXPOSE 3000
 # Egy worker kell: a linkes belépés függő állapota a memóriában van. A párhuzamosságot a szálak adják.

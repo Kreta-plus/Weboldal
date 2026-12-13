@@ -1,14 +1,13 @@
 """Az egész oldal beállításai: a nyilvános rész mindenkinek, a szerkesztés és a statisztika csak fejlesztőknek."""
 import datetime as dt
 import io
-import os
-import sqlite3
+import json
 import time
 
 from flask import Blueprint, g, jsonify, request, send_file
 
 from .. import adminlog, db, discord, monitoring, security, site
-from ..config import ADMIN_EMAILS, DB_PATH, DEMO_ENABLED, DEV_CODE, DEV_CODE_OFF, GLITCHTIP_ENV
+from ..config import ADMIN_EMAILS, DEMO_ENABLED, DEV_CODE, DEV_CODE_OFF, GLITCHTIP_ENV
 from ..demo import DEMO_INST
 
 bp = Blueprint("site", __name__, url_prefix="/api/site")
@@ -51,7 +50,7 @@ def admin_get():
             "sharedWeek": _count("SELECT COUNT(*) FROM shared_items WHERE inst<>? AND created>?", DEMO_INST, now - 7 * 86400),
             "dbSize": _db_size(),
             "topSchools": [dict(r) for r in db.all_(
-                "SELECT inst, COUNT(*) AS users, SUM(last_seen>?) AS active7d FROM users WHERE inst<>? GROUP BY inst ORDER BY users DESC, inst LIMIT 10",
+                "SELECT inst, COUNT(*) AS users, COUNT(*) FILTER (WHERE last_seen>?) AS active7d FROM users WHERE inst<>? GROUP BY inst ORDER BY users DESC, inst LIMIT 10",
                 (now - 7 * 86400, DEMO_INST))],
         },
         devs=devs,
@@ -61,8 +60,8 @@ def admin_get():
 
 
 def _db_size():
-    """Az adatbázis mérete bájtban (a WAL-lal együtt)."""
-    return sum(os.path.getsize(f"{DB_PATH}{x}") for x in ("", "-wal", "-shm") if os.path.exists(f"{DB_PATH}{x}"))
+    """Az adatbázis (az alkalmazás táblái) mérete bájtban."""
+    return db.size()
 
 
 # ---- felhasználók: keresés, kiléptetés minden eszközről, törlés ----
@@ -76,7 +75,7 @@ def admin_users():
     q = (request.args.get("q") or "").strip()[:80]
     conds, args = [], []
     if q:
-        conds.append("(name LIKE ? ESCAPE '\\' OR inst LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\')")
+        conds.append("(name ILIKE ? ESCAPE '\\' OR inst ILIKE ? ESCAPE '\\' OR email ILIKE ? ESCAPE '\\' OR username ILIKE ? ESCAPE '\\')")
         args = [_like(q)] * 4
     if request.args.get("blocked") == "1":
         conds.append("blocked IS NOT NULL")
@@ -159,8 +158,8 @@ def admin_shared():
     q = (request.args.get("q") or "").strip()[:80]
     where, args = "", []
     if q:
-        where = ("WHERE s.inst LIKE ? ESCAPE '\\' OR s.target LIKE ? ESCAPE '\\' OR s.text LIKE ? ESCAPE '\\' "
-                 "OR s.subject LIKE ? ESCAPE '\\' OR s.author_name LIKE ? ESCAPE '\\'")
+        where = ("WHERE s.inst ILIKE ? ESCAPE '\\' OR s.target ILIKE ? ESCAPE '\\' OR s.text ILIKE ? ESCAPE '\\' "
+                 "OR s.subject ILIKE ? ESCAPE '\\' OR s.author_name ILIKE ? ESCAPE '\\'")
         args = [_like(q)] * 5
     rows = db.all_(f"SELECT s.*, (SELECT blocked FROM users WHERE id=s.author_id) AS author_blocked FROM shared_items s {where} ORDER BY s.created DESC LIMIT 100", args)
     total = _count(f"SELECT COUNT(*) FROM shared_items s {where}", *args)
@@ -190,7 +189,7 @@ def admin_log():
     return jsonify(items=adminlog.recent(100, request.args.get("action") or None, request.args.get("actor") or None), actors=adminlog.actors())
 
 
-# ---- biztonsági mentés: az adatbázis konzisztens másolata (a titkosító kulcs, secret.key, nincs benne) ----
+# ---- biztonsági mentés: az adatbázis konzisztens pillanatképe JSON-ban (a titkosító kulcs, secret.key, nincs benne) ----
 @bp.get("/admin/backup")
 @security.admin_required
 def admin_backup():
@@ -198,13 +197,12 @@ def admin_backup():
     if security.too_many_attempts(key, limit=5, window=3600):
         return jsonify(error="Óránként legfeljebb 5 mentés tölthető le, próbáld később"), 429
     security.record_attempt(key)
-    mem = sqlite3.connect(":memory:")
-    db.conn().backup(mem)  # a futó adatbázisról is ép másolat (nem a fájl nyers másolása)
-    data = mem.serialize()
-    mem.close()
+    # egy tranzakcióban olvasva: a futó adatbázisról is ép pillanatkép (teljes mentéshez a szerveren: pg_dump)
+    body = {"format": "fecnify-backup", "version": 1, "created": time.time(), "tables": db.dump()}
+    data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
     adminlog.add("backup", f"Biztonsági mentés letöltése ({len(data) // 1024} kB)")
-    name = f"fecnify-{dt.datetime.now(adminlog.TZ).strftime('%Y-%m-%d-%H%M')}.db"
-    resp = send_file(io.BytesIO(data), mimetype="application/vnd.sqlite3", as_attachment=True, download_name=name)
+    name = f"fecnify-{dt.datetime.now(adminlog.TZ).strftime('%Y-%m-%d-%H%M')}.json"
+    resp = send_file(io.BytesIO(data), mimetype="application/json", as_attachment=True, download_name=name)
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

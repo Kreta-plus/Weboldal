@@ -8,6 +8,7 @@ tanar/data
 **/*.pyc
 landerpage
 automations
+!automations/sqlite_to_postgres.py
 phone
 Dockerfile
 docker-compose.yml

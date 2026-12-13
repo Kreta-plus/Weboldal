@@ -322,8 +322,8 @@ def commit(uid, prov, token):
     data, title, request = body["data"], body["title"], body.get("request")
 
     def log(status, detail=None):
-        return db.run("INSERT INTO audit(user_id,ts,op,title,payload,status,detail,simulated) VALUES(?,?,?,?,?,?,?,?)",
-                      (uid, time.time(), op, title, json.dumps(data, ensure_ascii=False), status, detail, int(prov.demo))).lastrowid
+        return db.insert("INSERT INTO audit(user_id,ts,op,title,payload,status,detail,simulated) VALUES(?,?,?,?,?,?,?,?)",
+                         (uid, time.time(), op, title, json.dumps(data, ensure_ascii=False), status, detail, int(prov.demo)))
 
     try:
         result = prov.apply(op, data, request)
