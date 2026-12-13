@@ -44,13 +44,14 @@ def _sw_source():
                 "  await self.registration.unregister();\n"
                 "  for (const c of await self.clients.matchAll()) c.navigate(c.url);\n"
                 "})()));\n")
-    files, h = [], hashlib.sha256()
+    template = Path(__file__).with_name("sw.template.js").read_text(encoding="utf-8")
+    files, h = [], hashlib.sha256(template.encode())  # a service worker saját kódjának változása is új verzió
     for f in sorted(PUBLIC_DIR.rglob("*")):
         if f.is_file() and f.suffix in SW_EXT and f.name != "aszf.html":
             rel = f.relative_to(PUBLIC_DIR).as_posix()
             h.update(rel.encode() + b"\0" + f.read_bytes())
             files.append("/" if rel == "index.html" else "/" + rel)
-    return (Path(__file__).with_name("sw.template.js")).read_text(encoding="utf-8") \
+    return template \
         .replace("__VERSION__", h.hexdigest()[:12]).replace("__ASSETS__", json.dumps(files))
 
 

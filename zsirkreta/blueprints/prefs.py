@@ -45,6 +45,8 @@ DEFAULTS = {
     "widgets": ["quip", "avg", "next", "grades", "homework", "tests", "trend", "subjects", "absences"],
     "widgetSizes": {},        # blokk -> szélesség: s (1/3) | m (1/2) | l (2/3) | f (teljes); ami hiányzik, az alapméretű
     "layoutV": 1,             # a kezdőlap-elrendezés változata (régi beállítások átalakításához)
+    # miről jöjjön rendszerértesítés (hogy ezen az eszközön be van-e kapcsolva, azt a böngésző tárolja: notify.js)
+    "notifyKinds": ["grades", "homework", "tests", "lessons", "absences", "notes"],
 }
 
 WIDGET_SIZES = {"s", "m", "l", "f"}
@@ -167,6 +169,9 @@ def sanitize(d):
     out["funnyQuips"] = "quip" in widgets
     ws = d.get("widgetSizes")
     out["widgetSizes"] = {k: v for k, v in ws.items() if k in allowed and v in WIDGET_SIZES} if isinstance(ws, dict) else {}
+    nk = d.get("notifyKinds")
+    kinds = set(DEFAULTS["notifyKinds"])
+    out["notifyKinds"] = list(dict.fromkeys(x for x in nk if x in kinds)) if isinstance(nk, list) else list(DEFAULTS["notifyKinds"])
     return out
 
 

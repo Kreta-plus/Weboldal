@@ -6,6 +6,7 @@ import { renderLogin } from "./views/login.js";
 import { openBugReport } from "./bugreport.js";
 import { pageIn, pageOut } from "./transition.js";
 import { icon } from "./icons.js";
+import * as N from "./notify.js";
 
 const PRIMARY = ["dashboard", "grades", "timetable", "homework"]; // telefonon az alsó sávban; a többi a „Továbbiak” listában
 const VIEWS = {
@@ -259,8 +260,9 @@ function staleModules(e) {
 // ---------- frissítés ----------
 // Percenként automatikusan (csak ha látszik az oldal), a gombbal kézzel is, de a kettő együtt is legfeljebb percenként:
 // a szerver megmondja, hány mp múlva lehet újra (wait), és 429 után mennyi a szünet (cooldown).
-const AUTO_MS = 60000;
-let loaded = false, syncing = false, nextAt = 0, autoAt = 0, autoTimer = null, note = "", lastErrs = "", pendingRender = false;
+// Ha az értesítések be vannak kapcsolva, a háttérben is frissít, csak ritkábban (HIDDEN_MS), és az újakról értesít.
+const AUTO_MS = 60000, HIDDEN_MS = 3 * 60000;
+let loaded = false, syncing = false, nextAt = 0, autoAt = 0, autoTimer = null, lastRun = 0, note = "", lastErrs = "", pendingRender = false;
 const names = (keys) => keys.map((k) => LABELS[k] || k).join(", ");
 const secs = (t) => Math.max(1, Math.ceil((t - Date.now()) / 1000));
 
@@ -270,10 +272,12 @@ async function refresh(force, { auto = false } = {}) {
     if (!auto) toast(`Túl gyakran frissítenél, ${secs(nextAt)} mp múlva lehet újra`);
     return null;
   }
-  syncing = true; setStatus();
+  syncing = true; setStatus(); lastRun = Date.now();
   let r = null;
   try {
+    const prev = Object.keys(S.raw).length ? N.collect() : null; // az első betöltés csak kiindulás, arról nincs értesítés
     r = await loadBundle(force);
+    N.announce(prev);
     St.saveSnap(); // a következő indulás ebből rajzol azonnal
     loadSite().then(renderNotices); // a közlemény és a karbantartás változása is megjelenik a következő frissítéskor
     S.user.needsLogin = !r.kreta;
@@ -310,10 +314,20 @@ function stopAuto() { clearTimeout(autoTimer); autoTimer = null; autoAt = 0; }
 function autoTick() {
   autoTimer = null;
   if (!document.getElementById("view")) return stopAuto();
-  if (document.hidden || !navigator.onLine) return; // háttérben nem kérdezünk; visszatéréskor pótoljuk
+  if (!navigator.onLine) return; // visszatéréskor pótoljuk
+  if (document.hidden) {
+    if (!N.active()) return; // háttérben csak az értesítésekért kérdezünk, ritkábban
+    const left = lastRun + HIDDEN_MS - Date.now();
+    if (left > 0) { autoTimer = setTimeout(autoTick, left); return; }
+  }
   refresh(true, { auto: true });
 }
-const catchUp = () => { if (!document.hidden && autoAt && !autoTimer && !syncing) refresh(true, { auto: true }); };
+// visszatéréskor: ha közben lejárt a percenkénti frissítés ideje, most jön
+const catchUp = () => {
+  if (document.hidden || !autoAt || syncing || Date.now() < autoAt) return;
+  clearTimeout(autoTimer); autoTimer = null;
+  refresh(true, { auto: true });
+};
 document.addEventListener("visibilitychange", catchUp);
 window.addEventListener("online", catchUp);
 

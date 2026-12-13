@@ -3,6 +3,7 @@ import { post, put } from "../api.js";
 import { esc, toast, iso, fmtFull, fmtTime } from "../util.js";
 import { randomDisclaimer } from "../funny.js";
 import { TRANSITIONS, preview } from "../transition.js";
+import * as N from "../notify.js";
 
 const SWATCHES = ["#ffe14d", "#e8c468", "#ff9f43", "#ff7a59", "#ff4d4d", "#ff5fa2", "#ff3df0", "#b79cff",
   "#8a7dff", "#3d5cff", "#5cc8ff", "#88c0d0", "#00d1c1", "#45e3a0", "#c6f25c", "#ffffff"]; // szövegkiemelő színek
@@ -77,7 +78,7 @@ function cssComplete(ta, onChange) {
 }
 
 // témakörök: [kulcs, név, ikon]
-const SECTIONS = [["look", "Megjelenés", "🎨"], ["home", "Kezdőlap", "🏠"], ["grades", "Jegyek", "📘"], ["css", "Egyedi CSS", "🧩"], ["account", "Fiók és adatok", "🔐"], ["dev", "Fejlesztői", "🛠️"]];
+const SECTIONS = [["look", "Megjelenés", "🎨"], ["home", "Kezdőlap", "🏠"], ["grades", "Jegyek", "📘"], ["notify", "Értesítések", "🔔"], ["css", "Egyedi CSS", "🧩"], ["account", "Fiók és adatok", "🔐"], ["dev", "Fejlesztői", "🛠️"]];
 let section = "look";
 
 export async function render(root) {
@@ -121,6 +122,8 @@ export async function render(root) {
       ${row("Célátlag", "Ehhez méri, hány jó jegy kell még.", `<input class="input" type="number" id="ta" min="1" max="5" step="0.1" value="${p.targetAvg}" style="width:110px">`)}
       ${row("Elrejtett tantárgyak", "A bejelölt tárgyak kimaradnak az átlagból és a statisztikából.", subs.length ? `<div class="chips">${subs.map((s) => `<label class="chip" style="cursor:pointer"><input type="checkbox" class="hs" data-s="${esc(s)}" ${p.hiddenSubjects.includes(s) ? "checked" : ""}> ${esc(subjName(s))}</label>`).join("")}</div>` : `<span class="small muted">Még nincs betöltött tantárgy.</span>`, true)}
       ${row("Jótanuló mód 🎓", "Minden jegy 5-ösként látszik, csak a te kijelződön. Bekapcsoláskor el kell fogadnod egy nyilatkozatot.", toggle("gs", p.goodStudent))}`)}
+
+    ${sec("notify", `<h3>Értesítések</h3>${notifyHtml(p, row, toggle)}`)}
 
     ${sec("css", `<h3>Egyedi CSS <small>saját kinézet, csak nálad</small></h3>
       <div class="chips" style="margin-bottom:10px">${Object.keys(CSS_PRESETS).map((k) => `<button class="btn sm pre" data-k="${esc(k)}">+ ${esc(k)}</button>`).join("")}<button class="btn sm danger" id="cssclr">Törlés</button></div>
@@ -167,6 +170,8 @@ export async function render(root) {
       ${row("Teszt házi", "Egy véletlen tantárgyhoz kerül, holnapi határidővel, „[teszt]” előtaggal a saját házik közé.", `<div class="row wrap"><button class="btn" id="devhw">+ Teszt házi holnapra</button><button class="btn danger" id="devhwclr">Teszt házik törlése</button></div>`)}` : ""}`)}
     </div>
   </div>`;
+
+  bindNotify(root, p);
 
   const kl = root.querySelector("#kretalogin");
   if (kl) kl.onclick = () => window.dispatchEvent(new Event("kp:kretalogin"));
@@ -309,4 +314,45 @@ export async function render(root) {
   root.querySelector("#lo").onclick = out("/api/auth/logout");
   root.querySelector("#loa").onclick = out("/api/auth/logout-all");
   root.querySelector("#del").onclick = () => { if (confirm("Biztosan törlöd a fiókodat és az összes mentett adatot (beállítások, nevek)?")) out("/api/auth/account/delete")(); };
+}
+
+// ---------- értesítések ----------
+function notifyStatus() {
+  if (N.iosNeedsInstall()) return ["warn", "iPhone-on és iPaden csak a Főképernyőhöz adott appban működik: Safari → Megosztás → Főképernyőhöz adás, majd onnan nyisd meg a Fecnify-t."];
+  if (!N.supported()) return ["warn", "Ez a böngésző nem tud értesítést küldeni."];
+  if (N.permission() === "denied") return ["bad", "A böngészőben le van tiltva az értesítés ennél az oldalnál. A címsor melletti lakat / beállítások ikonnál engedélyezheted, utána kapcsold be itt újra."];
+  if (N.active()) return ["ok", "Bekapcsolva ezen az eszközön."];
+  if (N.deviceOn()) return ["warn", "Bekapcsoltad, de a böngésző még nem engedélyezte. Kapcsold ki és be újra, és a felugró kérdésnél válaszd az Engedélyezést."];
+  return ["", "Ezen az eszközön ki van kapcsolva. Minden eszközön (telefon, gép) külön kell bekapcsolni."];
+}
+
+function notifyHtml(p, row, toggle) {
+  const [lvl, text] = notifyStatus();
+  const can = N.supported() && !N.iosNeedsInstall();
+  const kinds = p.notifyKinds || [];
+  return `${row("Értesítések ezen az eszközön", `Szól, ha új jegyet kapsz, házit adnak fel, dolgozatot jelentenek be, elmarad egy órád, vagy hiányzást, feljegyzést írnak be. <span class="chip ${lvl}" id="nst" style="display:flex;margin-top:8px;white-space:normal;border-radius:10px">${esc(text)}</span>`,
+      `<label class="switch"><input type="checkbox" id="non" ${N.active() || (N.deviceOn() && N.permission() === "default") ? "checked" : ""} ${can ? "" : "disabled"}><span class="sr">be/ki</span></label>`)}
+    ${row("Miről szóljon", "Ez a választás minden eszközödre érvényes.", `<div class="set-list">${N.KINDS.map(([k, l, d]) => `<label class="switch"><input type="checkbox" class="nk" data-k="${k}" ${kinds.includes(k) ? "checked" : ""}><span>${l} <small class="muted">${d}</small></span></label>`).join("")}</div>`, true)}
+    ${row("Próba", "Küld egy minta értesítést, hogy lásd, hogyan jelenik meg.", `<button class="btn" id="ntest" ${N.active() ? "" : "disabled"}>Próba értesítés</button>`)}
+    ${row("Mikor jön értesítés?", "Amíg a Fecnify meg van nyitva: akkor is, ha másik lapon vagy, vagy a telefonos app a háttérben van (ilyenkor 3 percenként néz rá a KRÉTA-ra). Teljesen bezárt oldalnál nem jön, mert a KRÉTA-belépésed csak a te eszközödön van meg, a szerver nélküled nem tud a KRÉTA-ból lekérdezni. Amíg az oldalt nézed, értesítés helyett a szokásos „Frissítve, új adat” sáv jelenik meg.", "")}`;
+}
+
+function bindNotify(root, p) {
+  const on = root.querySelector("#non");
+  if (!on) return;
+  const redraw = () => { if (document.body.contains(root)) render(root); };
+  on.onchange = () => {
+    if (!on.checked) { N.setDeviceOn(false); redraw(); return; }
+    N.setDeviceOn(true);
+    if (N.permission() === "granted") { toast("Értesítések bekapcsolva"); redraw(); return; }
+    // az engedélykérés közvetlenül a kattintásból kell induljon, különben a böngésző nem kérdez
+    Notification.requestPermission().then((r) => {
+      if (r === "granted") toast("Értesítések bekapcsolva");
+      else { N.setDeviceOn(false); toast(r === "denied" ? "A böngésző letiltotta az értesítéseket" : "Nem engedélyezted az értesítéseket"); }
+      redraw();
+    }, redraw);
+  };
+  root.querySelectorAll(".nk").forEach((c) => (c.onchange = () => savePrefs({ notifyKinds: [...root.querySelectorAll(".nk:checked")].map((x) => x.dataset.k) })));
+  root.querySelector("#ntest").onclick = () => N.show("Új jegy: 5 Matematika", { body: "Ez csak egy próba értesítés a Fecnify-tól. 🎉", tag: "test", view: "settings" })
+    .catch((e) => toast("Nem sikerült: " + e.message));
 }

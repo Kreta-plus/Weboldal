@@ -31,3 +31,15 @@ self.addEventListener("fetch", (e) => {
   }
   e.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then((r) => r || fetch(req)));
 });
+
+// értesítésre koppintva: a már nyitott Fecnify-t hozza előre a megfelelő oldalon (notify.js), vagy újat nyit
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const view = /^[a-z]+$/.test(e.notification.data?.view || "") ? e.notification.data.view : "dashboard";
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const c = wins.find((w) => new URL(w.url).origin === location.origin);
+    if (c) { await c.focus(); c.postMessage({ kp: "open", view }); return; }
+    await self.clients.openWindow("/#" + view);
+  })());
+});
