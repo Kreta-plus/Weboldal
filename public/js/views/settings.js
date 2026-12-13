@@ -152,8 +152,10 @@ export async function render(root) {
           <div class="row wrap"><button class="btn primary">Mentés</button><span class="small muted">${ST.shared.membership?.manual ? "kézzel megadva" : "most a generált órarendből"}</span></div>
         </form>`, true) : ""}
       ${row("Beállítások mentése", "Lementheted fájlba, és másik eszközön visszatöltheted.", `<div class="row wrap"><button class="btn" id="exp">Exportálás</button><label class="btn" style="cursor:pointer">Importálás<input type="file" id="imp" accept="application/json" hidden></label></div>`)}
-      ${row("Ez az eszköz", `A belépésed${u.inst === "demo" ? "" : u.needsLogin ? " (e-mail címmel, KRÉTA-kapcsolat nélkül)" : " és a KRÉTA tokenje"} titkosítva ennek a böngészőnek a sütijében van, a szerveren nem tároljuk. A jelszavadat sehol nem tároljuk. A lejáratot belépéskor választod.`,
+      ${row("Ez az eszköz", `A belépésed${u.inst === "demo" ? "" : u.needsLogin ? " (most KRÉTA-kapcsolat nélkül, ezért a legutóbb letöltött adatokat látod)" : " és a KRÉTA tokenje"} titkosítva ennek a böngészőnek a sütijében van, a szerveren nem tároljuk. A jelszavadat sehol nem tároljuk. A lejáratot belépéskor választod.`,
         `<div class="small">Belépve: <b>${ss.created ? when(ss.created) : "–"}</b><br>Lejár: <b>${ss.expires ? when(ss.expires) : "soha"}</b></div>`)}
+      ${u.inst !== "demo" && u.needsLogin ? row("KRÉTA-kapcsolat", `A friss adatokhoz lépj be egyszer a KRÉTA-ban.${u.email ? " Utána az e-mailes belépés is magától betölti a KRÉTA-adataidat." : ""} A Fecnify-ból nem lépsz ki közben.`,
+        `<button class="btn primary" id="kretalogin">Belépés a KRÉTA-ban</button>`) : ""}
       ${row("Kilépés", "Mindenhonnan: minden eszközön kiléptet, pl. ha egy közös gépen bent maradtál.", `<div class="row wrap"><button class="btn" id="lo">Kilépés</button><button class="btn" id="loa">Kilépés mindenhonnan</button></div>`)}
       ${row("Általános Szerződési Feltételek", "", `<a class="btn" href="/aszf" target="_blank" rel="noopener">Megnyitás</a>`)}
       ${row("Fiók törlése", "Törli a fiókodat és minden mentett adatot (beállítások, nevek, saját házik). Nem vonható vissza.", `<button class="btn danger" id="del">Fiók és adatok törlése</button>`)}`)}
@@ -166,6 +168,8 @@ export async function render(root) {
     </div>
   </div>`;
 
+  const kl = root.querySelector("#kretalogin");
+  if (kl) kl.onclick = () => window.dispatchEvent(new Event("kp:kretalogin"));
   root.querySelectorAll(".set-nav button").forEach((b) => (b.onclick = () => {
     section = b.dataset.sec;
     root.querySelectorAll(".set-nav button").forEach((x) => x.classList.toggle("on", x === b));

@@ -64,12 +64,7 @@ def bundle():
                 force = True
                 _last_force[uid] = time.time()
     # minden adat egyszerre: a tárolt rögtön jön, a többit egyetlen tokennel, párhuzamosan kérjük a KRÉTA-tól
-    try:
-        res = kreta.fetch_many(uid, [(w, w, _defaults(w, {}), force and w not in NO_FORCE) for w in BUNDLE])
-    except kreta.KretaError as e:
-        if e.code == "relogin":
-            return jsonify(error=e.msg, code="relogin"), 401
-        raise
+    res = kreta.fetch_many(uid, [(w, w, _defaults(w, {}), force and w not in NO_FORCE) for w in BUNDLE])
     out = {}
     for what in BUNDLE:
         v = res[what]
@@ -86,7 +81,8 @@ def bundle():
         throttled=throttled,
         wait=round(_force_wait(uid)),
         cooldown=round(kreta.cooldown_left(uid)),
-        kreta=security.has_kreta() or g.user["inst"] == demo.DEMO_INST,  # false: e-mailes belépés, csak tárolt adat
+        # false: most nincs használható KRÉTA-token (e-mailes belépés token nélkül, vagy a KRÉTA elutasította), tárolt adat
+        kreta=g.user["inst"] == demo.DEMO_INST or (security.has_kreta() and not g.get("kreta_lost")),
     )
 
 

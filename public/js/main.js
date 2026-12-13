@@ -108,11 +108,7 @@ function notices() {
   if (s.maintenanceUpcoming) out.push({ lvl: "warn", ic: "🔧", text: `Karbantartás lesz: ${fmtRange(s.maintenanceFrom, s.maintenanceUntil)}. Ez idő alatt az oldal nem érhető el.` });
   if (s.maintenance && S.user?.admin) out.push({ lvl: "danger", ic: "🔧", text: `Karbantartás folyamatban, a diákok most nem érik el az oldalt${s.maintenanceUntil ? ` (várható vége: ${fmtWhen(s.maintenanceUntil)})` : ""}.` });
   if (s.announcement) out.push({ lvl: s.announcementLevel || "info", ic: { info: "📢", warn: "⚠️", danger: "⛔" }[s.announcementLevel] || "📢", text: s.announcement });
-  // e-mailes belépés KRÉTA-token nélkül: egy KRÉTA-belépés innen el is menti a (jelszóval titkosított) tokent
-  if (S.user?.needsLogin) out.push({ lvl: "warn", ic: "🔌", text: S.user.email
-    ? "Nincs KRÉTA-kapcsolat, a legutóbb letöltött adatokat látod. Lépj be egyszer a KRÉTA-ban: utána az e-mailes belépés is magától betölti a KRÉTA-adataidat, minden eszközön."
-    : "Nincs KRÉTA-kapcsolat: a legutóbb letöltött adatokat látod.",
-    action: ["Belépés a KRÉTA-ban", () => { stopAuto(); renderLogin(app, boot, { back: boot }); }] });
+  // A KRÉTA-kapcsolat hiánya itt nem jelenik meg (csak csendben az állapotsorban és a Beállításokban).
   return out;
 }
 function renderNotices() {
@@ -237,12 +233,27 @@ async function show(mode) {
     await done;
   } catch (e) {
     if (seq !== navSeq) return; // egy régebbi oldal hibája ne írja felül az újat
+    if (staleModules(e)) return;
     view.innerHTML = `<div class="card empty">Hiba a megjelenítésben: ${esc(e.message)}<div style="margin-top:12px"><button class="btn sm" id="viewbug">🐞 Hiba bejelentése</button></div></div>`;
     console.error(e);
     document.getElementById("viewbug").onclick = () => openBugReport(`A(z) ${VIEWS[current][0]} oldal nem jelenik meg: ${e.message}`);
     reveal();
   }
   setStatus();
+}
+
+// Új kiadás után egy régóta nyitott oldalon a később betöltött oldal-modul már az új, a korábban betöltött közös modulok
+// (state.js, util.js…) még a régiek: ilyenkor „does not provide an export named …” jellegű hiba jön. Ezt egy újratöltés
+// megoldja (az összes modul az új lesz); a végtelen újratöltés ellen 30 mp-en belül csak egyszer próbáljuk.
+const STALE_RE = /does not provide an export named|doesn't provide an export named|Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|import not found/i;
+function staleModules(e) {
+  if (!STALE_RE.test(e?.message || "")) return false;
+  const KEY = "kp_stale_reload", last = +sessionStorage.getItem(KEY) || 0;
+  if (Date.now() - last < 30000) return false; // most töltöttük újra, mégis hiba: inkább megmutatjuk
+  sessionStorage.setItem(KEY, Date.now());
+  const go = () => location.reload();
+  navigator.serviceWorker?.getRegistration().then((r) => r?.update()).then(go, go) ?? go();
+  return true;
 }
 
 // ---------- frissítés ----------
@@ -265,8 +276,8 @@ async function refresh(force, { auto = false } = {}) {
     r = await loadBundle(force);
     St.saveSnap(); // a következő indulás ebből rajzol azonnal
     loadSite().then(renderNotices); // a közlemény és a karbantartás változása is megjelenik a következő frissítéskor
-    if (S.user.needsLogin !== !r.kreta) { S.user.needsLogin = !r.kreta; renderNotices(); }
-    note = !r.kreta ? "nincs KRÉTA-kapcsolat, tárolt adat" : r.cooldown ? "a KRÉTA lassít, kicsit várunk" : r.stale ? "a KRÉTA nem elérhető, régebbi adat" : "";
+    S.user.needsLogin = !r.kreta;
+    note = !r.kreta ? "tárolt adat" : r.cooldown ? "a KRÉTA lassít, kicsit várunk" : r.stale ? "a KRÉTA nem elérhető, régebbi adat" : "";
     nextAt = Date.now() + (r.wait || 0) * 1000;
     const errs = Object.keys(S.errors), errKey = errs.join();
     if (errs.length && r.kreta && (!auto || errKey !== lastErrs)) toast(`Nem minden adat töltődött be (${names(errs)})`);
@@ -277,7 +288,7 @@ async function refresh(force, { auto = false } = {}) {
     if (force || r.changed.includes("orarend")) S.weekCache = {};
   } catch (e) {
     note = e.code === "net" ? "nincs kapcsolat a szerverrel" : "a frissítés nem sikerült";
-    if (e.code === "relogin" || e.code === "auth") { syncing = false; stopAuto(); return null; }
+    if (e.code === "auth") { syncing = false; stopAuto(); return null; }
     if (!auto) toast(e.message);
   }
   syncing = false;
@@ -345,6 +356,7 @@ window.addEventListener("hashchange", () => {
   const h = location.hash.slice(1);
   if (VIEWS[h] && shown(h) && document.getElementById("view")) { current = h; show("nav"); }
 });
+window.addEventListener("kp:kretalogin", () => { stopAuto(); renderLogin(app, boot, { back: boot }); });
 window.addEventListener("kp:auth", () => {
   stopAuto();
   St.clearSnap();

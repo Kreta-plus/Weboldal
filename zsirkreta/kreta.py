@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 
 import requests
 import requests.adapters
+from flask import g
 
 from . import config as C
 from . import db, demo, security, site
@@ -229,17 +230,33 @@ def _lock(uid):
 def _adopt(sess):
     """Ha ezt a megújító tokent közben egy másik kérés már lecserélte, átvesszük az újabbat."""
     while sess.get("rt"):
-        newer = _renewed.get(hashlib.sha256(sess["rt"].encode()).hexdigest())
+        newer = _renewed.get(_rt_hash(sess["rt"]))
         if not newer or newer["ax"] <= sess.get("ax", 0):
             return
         sess.update(newer)
         security.session_changed()
 
 
-def _refresh(sess):
-    rt = sess.get("rt")
-    if not rt:
-        raise KretaError("Lejárt a belépés, jelentkezz be újra", 401, "relogin")
+# A KRÉTA által elutasított (lejárt / lecserélt) megújító tokenek (sha256 -> mikor): ezekkel nem kérdezzük újra a KRÉTA-t
+_dead = {}
+DEAD_TTL = 6 * 3600
+NO_KRETA = "Most nincs kapcsolat a KRÉTA-val, ez az adat még nincs letöltve"
+
+
+def _rt_hash(rt):
+    return hashlib.sha256(rt.encode()).hexdigest()
+
+
+def _lost():
+    """A KRÉTA-token nem használható: a kérés a tárolt adattal folytatódik (nem léptetünk ki, a sütit sem írjuk át,
+    hogy egy közben megújított token a böngészőben ne vesszen el)."""
+    g.kreta_lost = True
+    return KretaError(NO_KRETA, 409, "nokreta")
+
+
+def _token_call(rt):
+    """Egy megújítás a KRÉTA-nál. Visszaad: a token-válasz (dict), vagy None, ha a KRÉTA véglegesen elutasította
+    a megújító tokent (invalid_grant). Átmeneti hibánál KretaError (net) – ilyenkor a token megmarad."""
     try:
         r = requests.post(
             f"{C.IDP}/connect/token",
@@ -247,25 +264,69 @@ def _refresh(sess):
             data={"grant_type": "refresh_token", "refresh_token": rt, "client_id": C.CLIENT_ID},
             timeout=15,
         )
-        j = r.json() if r.content else {}
-    except (requests.RequestException, ValueError) as e:
+    except requests.RequestException as e:
         raise KretaError("A KRÉTA nem elérhető", 502, "net", str(e))
-    if not r.ok or "access_token" not in j:
-        print(f"[KRÉTA] token megújítás: {r.status_code} {str(j)[:200]}")
-        if r.status_code in (400, 401):
-            security.drop_tokens(sess)
-            raise KretaError("Lejárt a belépés, jelentkezz be újra", 401, "relogin")
-        raise KretaError("A KRÉTA ideiglenesen nem elérhető", 502, "net")
+    try:
+        j = r.json() if r.content else {}
+    except ValueError:
+        j = {}
+    if r.ok and isinstance(j, dict) and "access_token" in j:
+        return j
+    print(f"[KRÉTA] token megújítás: {r.status_code} {str(j)[:200]}")
+    if r.status_code in (400, 401):  # a KRÉTA nem fogadja el ezt a tokent (bármi is a hiba szövege): ne kérdezzük újra
+        _dead[_rt_hash(rt)] = time.time()
+        return None
+    raise KretaError("A KRÉTA ideiglenesen nem elérhető", 502, "net")  # 5xx, 429, hibás válasz: a token megmarad
+
+
+def _stored_rt(sess):
+    """E-mailes kulccsal (wk) a fiókhoz mentett megújító token. Egy másik eszköz megújíthatta, akkor ez az újabb."""
+    if not sess.get("wk"):
+        return None
+    row = db.one("SELECT rt_wrap FROM users WHERE id=?", (sess["u"],))
+    return security.unwrap(row["rt_wrap"], sess["wk"]) if row and row["rt_wrap"] else None
+
+
+def _refresh(sess):
+    rt = sess.get("rt")
+    if not rt:
+        raise _lost()
+    tried, asked, j = set(), set(), None
+    # sorban: a süti tokenje; ha azt a KRÉTA már nem fogadja el, a fiókhoz mentett (egy másik eszközön megújított) példány.
+    # Ha a KRÉTA épp most utasította el, és a mentett is ugyanaz, lehet, hogy egy másik eszköz épp most újítja meg:
+    # egy pillanat múlva még egyszer megnézzük (csak ilyenkor várunk, a már ismert lejárt tokennél nem).
+    for attempt in range(3):
+        cand = rt if attempt == 0 else _stored_rt(sess)
+        if attempt == 2 and cand in asked:
+            time.sleep(1.0)
+            cand = _stored_rt(sess)
+        if not cand or cand in tried:
+            continue
+        tried.add(cand)
+        if _dead.get(_rt_hash(cand), 0) > time.time() - DEAD_TTL:
+            continue
+        asked.add(cand)
+        j = _token_call(cand)
+        if j:
+            rt = cand
+            break
+    if not j:
+        for k in [k for k, v in _dead.items() if v < time.time() - DEAD_TTL]:
+            _dead.pop(k, None)
+        raise _lost()
     t = security.token_fields(j)
+    t.setdefault("rt", rt)
     now = time.time()
     for k in [k for k, v in _renewed.items() if v["ax"] < now - RENEWED_TTL]:
         _renewed.pop(k, None)
-    _renewed[hashlib.sha256(rt.encode()).hexdigest()] = t
+    for old in tried | {sess["rt"]}:
+        if old != t["rt"]:
+            _renewed[_rt_hash(old)] = t
     sess.update(t)
     security.session_changed()
-    if t.get("rt") and t["rt"] != rt and sess.get("wk"):  # e-mailes belépéshez: a titkosított példány is az új token legyen
+    if sess.get("wk"):  # e-mailes belépéshez: a titkosított példány is az új token legyen
         row = db.one("SELECT wrap_salt FROM users WHERE id=?", (sess["u"],))
-        if row and row["wrap_salt"]:
+        if row and row["wrap_salt"] and _stored_rt(sess) != t["rt"]:
             security.store_wrapped(sess["u"], t["rt"], sess["wk"], row["wrap_salt"])
     return t["at"]
 
@@ -326,7 +387,8 @@ def _get_all(jobs, token):
 
 def fetch_many(uid, reqs):
     """Több adat egyszerre. reqs: [(kulcs, what, params, force), ...].
-    Visszaad: {kulcs: {"data":..., "meta":{...}} vagy KretaError}. Lejárt belépésnél (relogin) KretaError-t dob.
+    Visszaad: {kulcs: {"data":..., "meta":{...}} vagy KretaError}. Kivételt nem dob: ha a KRÉTA-token nem használható,
+    a tárolt adat jön (g.kreta_lost jelzi), a felhasználó belépve marad.
     A tárolt (még friss) adat azonnal jön; amit a KRÉTA-tól kell kérni, az egyetlen tokennel, párhuzamosan megy ki."""
     out, jobs = {}, []
     u = db.one("SELECT inst FROM users WHERE id=?", (uid,))
@@ -353,8 +415,10 @@ def fetch_many(uid, reqs):
         return out
 
     def stale_or(job, err):
+        # KRÉTA-kapcsolat nélkül bármilyen régi tárolt adat jobb a semminél; egyéb hibánál csak a nem túl régi
         row = job["row"]
-        return _wrap(row, stale=True) if row and now - row["fetched_at"] < C.STALE_MAX else err
+        ok = row and (err.code == "nokreta" or now - row["fetched_at"] < C.STALE_MAX)
+        return _wrap(row, stale=True) if ok else err
 
     def fail_all(js, err):
         for j in js:
@@ -362,7 +426,7 @@ def fetch_many(uid, reqs):
         return out
 
     if not security.has_kreta():  # e-mailes belépés: ezen az eszközön nincs KRÉTA-token, csak a tárolt adat látszik
-        return fail_all(jobs, KretaError("Ezen az eszközön nincs KRÉTA-belépés, a friss adatokhoz lépj be a KRÉTA-ban", 409, "nokreta"))
+        return fail_all(jobs, _lost())
     if _cooldown.get(uid, 0) > now:
         return fail_all(jobs, KretaError("A KRÉTA lassít minket, próbáld később", 429, "cooldown"))
 
@@ -383,21 +447,22 @@ def fetch_many(uid, reqs):
             time.sleep(wait)
         try:
             resps = _get_all(pending, _access())
-            again = [i for i, r in enumerate(resps) if getattr(r, "status_code", 0) == 401]
-            if again:  # lejárt/visszavont token: egyszer megújítjuk, és csak a 401-es kéréseket ismételjük
+            codes = [getattr(r, "status_code", 0) for r in resps]
+            # Csak akkor a token a hibás, ha MINDEN válaszolt kérés 401: ilyenkor egyszer megújítjuk és újrapróbáljuk.
+            # Ha más kérések sikerültek, a token jó, az a 401 csak az adott adat hibája (nem újítunk feleslegesen).
+            if 401 in codes and all(c in (0, 401) for c in codes):
+                again = [i for i, c in enumerate(codes) if c == 401]
                 for i, r in zip(again, _get_all([pending[i] for i in again], _access(force_refresh=True))):
                     resps[i] = r
+                if all(getattr(resps[i], "status_code", 0) == 401 for i in again):
+                    g.kreta_lost = True  # friss tokennel is elutasít: a tárolt adat marad, nem léptetünk ki
         except KretaError as e:
-            if e.code == "relogin":
-                raise
             return fail_all(pending, e)
         finally:
             _last_call[uid] = time.time()
 
     for j, r in zip(pending, resps):
         out[j["key"]] = _result(uid, j, r, stale_or)
-    if any(getattr(r, "status_code", 0) == 401 for r in resps):
-        raise KretaError("Lejárt a belépés, jelentkezz be újra", 401, "relogin")
     return out
 
 
@@ -412,7 +477,9 @@ def _result(uid, job, r, stale_or):
         print(f"[KRÉTA] {what}: {r.status_code}, {C.COOLDOWN_429}s szünet")
         return stale_or(job, KretaError("A KRÉTA lassít minket, próbáld később", 429, "cooldown"))
     if r.status_code == 401:
-        return KretaError("Lejárt a belépés, jelentkezz be újra", 401, "relogin")
+        print(f"[KRÉTA] {what}: 401 {job['url']}")
+        # ha a friss tokent sem fogadja el (g.kreta_lost), a régebbi tárolt adat is jó; különben csak ez az egy adat hibás
+        return stale_or(job, _lost() if g.get("kreta_lost") else KretaError(f"A KRÉTA nem adta ki ezt az adatot ({what})", 502, "kreta"))
     if not r.ok:
         print(f"[KRÉTA] {what}: {r.status_code} {job['url']} -> {r.text[:300]}")
         return stale_or(job, KretaError(f"A KRÉTA {r.status_code} hibát adott ({what})", 502, "kreta", r.text[:200]))

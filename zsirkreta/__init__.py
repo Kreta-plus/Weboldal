@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import json
 import mimetypes
+import time
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
@@ -15,6 +16,22 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 # A service worker ezeket a fájlokat tárolja el az eszközön (a felület; adat nincs benne).
 SW_EXT = (".html", ".js", ".css", ".svg", ".png", ".otf", ".woff2", ".webmanifest")
+
+
+_sw_cache = {"sig": None, "src": "", "checked": 0.0}
+
+
+def _sw_current():
+    """A service worker kódja, frissen tartva: ha a felület fájljai változnak (pl. git pull szerver-újraindítás nélkül),
+    legfeljebb 5 mp-en belül új verzió jön. A fájlok módosítási idejét nézzük, a tartalmat csak változáskor olvassuk."""
+    now = time.time()
+    if now - _sw_cache["checked"] > 5 or _sw_cache["sig"] is None:
+        _sw_cache["checked"] = now
+        sig = tuple((f.as_posix(), f.stat().st_mtime_ns, f.stat().st_size)
+                    for f in sorted(PUBLIC_DIR.rglob("*")) if f.is_file() and f.suffix in SW_EXT)
+        if sig != _sw_cache["sig"]:
+            _sw_cache["sig"], _sw_cache["src"] = sig, _sw_source()
+    return _sw_cache["src"]
 
 
 def _sw_source():
@@ -44,7 +61,6 @@ def create_app():
     if TRUST_PROXY:  # a proxy mögötti valódi IP (belépési korlát), HTTPS (Secure süti) és host (CSRF-ellenőrzés)
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUST_PROXY, x_proto=TRUST_PROXY, x_host=TRUST_PROXY)
     db.init()
-    sw_js = _sw_source()  # induláskor egyszer (kiadáskor a szerver úgyis újraindul)
 
     from .blueprints.auth import bp as auth_bp
     from .blueprints.contact import bp as contact_bp
@@ -105,7 +121,7 @@ def create_app():
 
     @app.get("/sw.js")
     def service_worker():
-        resp = Response(sw_js, mimetype="text/javascript")
+        resp = Response(_sw_current(), mimetype="text/javascript")
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
