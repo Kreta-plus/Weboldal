@@ -71,7 +71,7 @@ mindig van benne. Az `error` szöveg mehet egyenesen a felhasználónak.
 | `GET /api/auth/info` | belépés nélkül | API-verzió (`api`), belépési módok (`login.kreta/link/email/demo`), választható lejáratok, közlemény és karbantartás (`site`) |
 | `GET /api/site` | belépés nélkül | közlemény, karbantartás, mely funkciók vannak bekapcsolva |
 | `GET /api/health` | belépés nélkül | `{"ok": true}` |
-| `GET /api/auth/me` | | `{"loggedIn": true, "user": {id, inst, name, kreta, needsLogin, email, admin, session}}` vagy `{"loggedIn": false}` |
+| `GET /api/auth/me` | | `{"loggedIn": true, "user": {id, inst, name, kreta, needsLogin, email, admin, session}, "prefs": {…}}` (a `prefs` ugyanaz, mint a `GET /api/prefs` válasza) vagy `{"loggedIn": false}` |
 
 ### Belépés (mind `X-KP-Client: mobile` fejléccel, és mind kell bele `"terms": true`)
 

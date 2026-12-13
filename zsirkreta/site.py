@@ -1,4 +1,5 @@
 """Az egész oldalra érvényes beállítások: a fejlesztői oldalon szerkeszthetők, az adatbázisban tárolva."""
+import copy
 import json
 import re
 import time
@@ -95,12 +96,22 @@ def announcement_status(s=None, now=None):
     return "active"
 
 
+# Szinte minden kérés olvassa (karbantartás, belépési módok), ezért pár mp-ig a memóriából adjuk: egy adatbázis-kérés
+# kérésenként kevesebb. Több szerverfolyamatnál a fejlesztői oldalon mentett változás legfeljebb ennyi idő alatt ér át.
+CACHE_SEC = 3
+_cache = {"at": 0.0, "val": None}
+
+
 def get():
-    row = db.one("SELECT body FROM site WHERE key='settings'")
-    try:
-        return sanitize(json.loads(row["body"])) if row else dict(DEFAULTS)
-    except ValueError:
-        return dict(DEFAULTS)
+    now = time.monotonic()
+    if _cache["val"] is None or now - _cache["at"] > CACHE_SEC:
+        row = db.one("SELECT body FROM site WHERE key='settings'")
+        try:
+            val = sanitize(json.loads(row["body"])) if row else dict(DEFAULTS)
+        except ValueError:
+            val = dict(DEFAULTS)
+        _cache.update(at=now, val=val)
+    return copy.deepcopy(_cache["val"])  # a hívó módosíthatja, a tárolt példány ne változzon
 
 
 def save(d):
@@ -110,6 +121,7 @@ def save(d):
         "ON CONFLICT(key) DO UPDATE SET body=excluded.body, updated=excluded.updated",
         (json.dumps(clean, ensure_ascii=False), time.time()),
     )
+    _cache.update(at=time.monotonic(), val=copy.deepcopy(clean))
     return clean
 
 

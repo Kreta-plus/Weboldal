@@ -255,6 +255,9 @@ def admin_shared_delete(iid):
 
 
 # ---- műveletnapló ----
+# Nem „/log?action=…”: azt a reklámblokkolók (EasyPrivacy: uBlock Origin, AdGuard, Brave) követőként letiltják,
+# és a böngésző el sem küldi a kérést. A régi cím a még régi felületet futtató böngészőknek marad.
+@bp.get("/admin/naplo")
 @bp.get("/admin/log")
 @security.admin_required
 def admin_log():

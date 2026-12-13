@@ -60,11 +60,11 @@ async function boot() {
   if (snap) {
     renderNotices();
     const before = JSON.stringify(S.prefs);
-    loadPrefs().then(() => { if (JSON.stringify(S.prefs) !== before) { shell(); } }).catch(() => {});
+    loadPrefs(me.prefs).then(() => { if (JSON.stringify(S.prefs) !== before) { shell(); } }).catch(() => {});
     await refresh(true, { auto: true }); // a szerver úgyis a tárolt adatot adja, ha a friss kérés túl korai
     return;
   }
-  await loadPrefs();
+  await loadPrefs(me.prefs);
   loaded = false;
   shell();
   // előbb a tárolt adat (gyorsan kint van valami), utána rögtön friss a KRÉTA-ból, ha az elsőből nem az jött

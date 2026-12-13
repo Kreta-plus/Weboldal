@@ -194,8 +194,9 @@ export async function loadSite() {
   try { S.site = await get("/api/site"); } catch {}
 }
 
-export async function loadPrefs() {
-  S.prefs = await get("/api/prefs");
+// p: ha már megvan (az /api/auth/me válaszában jön), nem kell külön kérés
+export async function loadPrefs(p) {
+  S.prefs = p || await get("/api/prefs");
   applyPrefs();
 }
 

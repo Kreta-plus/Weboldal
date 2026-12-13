@@ -15,6 +15,7 @@ from flask import Blueprint, g, jsonify, make_response, request
 
 from .. import config as C
 from .. import db, demo, kreta, security, site
+from . import prefs
 from ..config import ADMIN_EMAILS, DEV_CODE, DEV_CODE_OFF
 
 bp = Blueprint("auth", __name__, url_prefix="/api/auth")
@@ -134,6 +135,7 @@ def me():
         user={"id": row["id"], "inst": row["inst"], "name": row["name"], "needsLogin": not kr and row["inst"] != demo.DEMO_INST,
               "kreta": kr, "email": row["email"], "admin": security.is_admin(row), "created": row["created"],
               "session": {"created": s["c"], "expires": s["e"] or None, "keep": s["k"]}},
+        prefs=prefs.load(row["id"]),  # induláskor ne kelljen külön kérés a beállításokért
     )
 
 

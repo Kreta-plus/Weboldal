@@ -351,16 +351,25 @@ def cooldown_left(uid):
     return max(0.0, _cooldown.get(uid, 0) - time.time())
 
 
-def _cache_get(uid, ckey):
-    return db.one("SELECT body, fetched_at FROM cache WHERE user_id=? AND ckey=?", (uid, ckey))
+# A tárat egyszerre, egyetlen adatbázis-kéréssel olvassuk és írjuk: a PostgreSQL gyakran másik gépen van,
+# ott minden kérés egy hálózati oda-vissza út, és egy frissítés hét adatot érint.
+def _cache_get(uid, ckeys, body=True):
+    """{ckey: sor} a tárban lévőkre; body=False: csak a letöltés ideje (a nagy tartalom nélkül)."""
+    if not ckeys:
+        return {}
+    cols = "ckey, body, fetched_at" if body else "ckey, fetched_at"
+    return {r["ckey"]: r for r in db.all_(f"SELECT {cols} FROM cache WHERE user_id=? AND ckey = ANY(?)", (uid, list(ckeys)))}
 
 
-def _cache_put(uid, ckey, body):
-    db.run(
-        "INSERT INTO cache(user_id,ckey,body,fetched_at) VALUES(?,?,?,?) "
-        "ON CONFLICT(user_id,ckey) DO UPDATE SET body=excluded.body, fetched_at=excluded.fetched_at",
-        (uid, ckey, body, time.time()),
-    )
+def _cache_put(uid, items):
+    """items: {ckey: body}. Visszaad: {ckey: sor}, ahogy eltároltuk."""
+    if not items:
+        return {}
+    now = time.time()
+    args = [x for ckey, body in items.items() for x in (uid, ckey, body, now)]
+    db.run("INSERT INTO cache(user_id,ckey,body,fetched_at) VALUES " + ",".join(["(?,?,?,?)"] * len(items)) +
+           " ON CONFLICT(user_id,ckey) DO UPDATE SET body=excluded.body, fetched_at=excluded.fetched_at", args)
+    return {ckey: {"body": body, "fetched_at": now} for ckey, body in items.items()}
 
 
 def _wrap(row, stale=False, cached=True):
@@ -397,8 +406,9 @@ def fetch_many(uid, reqs):
     a tárolt adat jön (g.kreta_lost jelzi), a felhasználó belépve marad.
     A tárolt (még friss) adat azonnal jön; amit a KRÉTA-tól kell kérni, az egyetlen tokennel, párhuzamosan megy ki."""
     perf.sync()  # a fejlesztői oldalon állított tempó és gyorsítótár-idők
-    out, jobs = {}, []
-    u = db.one("SELECT inst FROM users WHERE id=?", (uid,))
+    out, jobs, todo = {}, [], []
+    gu = g.get("_user")  # a belépett felhasználó sora (security.load_session), ha ő az: nem kell újra lekérdezni
+    u = gu if gu and gu["id"] == uid else db.one("SELECT inst FROM users WHERE id=?", (uid,))
     now = time.time()
     for key, what, params, force in reqs:
         ep = C.ENDPOINTS.get(what)
@@ -409,8 +419,10 @@ def fetch_many(uid, reqs):
         if u and u["inst"] == demo.DEMO_INST:  # teszt fiók: generált adat, nincs hálózat
             out[key] = {"data": demo.data(uid, what, params), "meta": {"fetchedAt": now, "stale": False, "cached": False}}
             continue
-        ckey = what + ("?" + urlencode(sorted(params.items())) if params else "")
-        row = _cache_get(uid, ckey)
+        todo.append((key, what, params, force, ep, what + ("?" + urlencode(sorted(params.items())) if params else "")))
+    cached = _cache_get(uid, [t[5] for t in todo])
+    for key, what, params, force, ep, ckey in todo:
+        row = cached.get(ckey)
         if row:
             age = now - row["fetched_at"]
             if age < C.CACHE_TTL.get(what, 600) and not (force and age >= C.FORCE_MIN_AGE):
@@ -439,13 +451,18 @@ def fetch_many(uid, reqs):
 
     with _lock(uid):
         # amíg vártunk a zárra, más szál már frissíthette
-        pending = []
+        pending, newer = [], []
+        times = _cache_get(uid, [j["ckey"] for j in jobs], body=False)
         for j in jobs:
-            row2 = _cache_get(uid, j["ckey"])
-            if row2 and row2["fetched_at"] > (j["row"]["fetched_at"] if j["row"] else 0):
-                out[j["key"]] = _wrap(row2)
+            t2 = times.get(j["ckey"])
+            if t2 and t2["fetched_at"] > (j["row"]["fetched_at"] if j["row"] else 0):
+                newer.append(j)
             else:
                 pending.append(j)
+        if newer:  # ritka: a tartalmat csak ezekhez olvassuk be
+            rows = _cache_get(uid, [j["ckey"] for j in newer])
+            for j in newer:
+                out[j["key"]] = _wrap(rows[j["ckey"]])
         if not pending:
             return out
         # két egymás utáni KÖTEG között továbbra is van szünet (a kötegen belül a kérések párhuzamosak)
@@ -472,13 +489,22 @@ def fetch_many(uid, reqs):
             _last_call[uid] = time.time()
             metrics.record([(j["what"], *metrics.kind_of(r)) for j, r in seen])
 
+    fresh = {}
     for j, r in zip(pending, resps):
-        out[j["key"]] = _result(uid, j, r, stale_or)
+        res = _result(uid, j, r, stale_or)
+        if isinstance(res, str):
+            fresh[j["ckey"]] = res
+        else:
+            out[j["key"]] = res
+    saved = _cache_put(uid, fresh)
+    for j in pending:
+        if j["ckey"] in saved:
+            out[j["key"]] = _wrap(saved[j["ckey"]], cached=False)
     return out
 
 
 def _result(uid, job, r, stale_or):
-    """Egy KRÉTA-válasz feldolgozása: mentés a tárba, vagy hiba (ha van, a régebbi tárolt adattal)."""
+    """Egy KRÉTA-válasz feldolgozása: a tárba mentendő tartalom (str), vagy hiba (ha van, a régebbi tárolt adattal)."""
     what = job["what"]
     if isinstance(r, Exception):
         print(f"[KRÉTA] {what}: hálózati hiba: {r}")
@@ -499,8 +525,7 @@ def _result(uid, job, r, stale_or):
         json.loads(body)
     except ValueError:
         return stale_or(job, KretaError("A KRÉTA érvénytelen választ adott", 502, "kreta"))
-    _cache_put(uid, job["ckey"], body)
-    return _wrap(_cache_get(uid, job["ckey"]), cached=False)
+    return body
 
 
 def fetch(uid, what, params=None, force=False):

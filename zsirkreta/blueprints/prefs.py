@@ -175,15 +175,20 @@ def sanitize(d):
     return out
 
 
-@bp.get("")
-@security.login_required
-def get_prefs():
-    row = db.one("SELECT body FROM prefs WHERE user_id=?", (g.user["id"],))
+def load(uid):
+    """A felhasználó beállításai, megtisztítva (a hiányzók alapértékkel)."""
+    row = db.one("SELECT body FROM prefs WHERE user_id=?", (uid,))
     try:
         data = json.loads(row["body"]) if row else {}
     except ValueError:
         data = {}
-    return jsonify(sanitize(data))
+    return sanitize(data)
+
+
+@bp.get("")
+@security.login_required
+def get_prefs():
+    return jsonify(load(g.user["id"]))
 
 
 @bp.put("")

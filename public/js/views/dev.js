@@ -227,7 +227,7 @@ let refreshLog = () => {};
 async function logCard(box) {
   const list = box.querySelector(".dev-list"), act = box.querySelector("#lact").value, actor = box.querySelector("#lwho").value;
   let r;
-  try { r = await get(`/api/site/admin/log?action=${encodeURIComponent(act)}&actor=${encodeURIComponent(actor)}`); } catch (e) { list.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  try { r = await get(`/api/site/admin/naplo?action=${encodeURIComponent(act)}&actor=${encodeURIComponent(actor)}`); } catch (e) { list.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   const sel = box.querySelector("#lwho");
   sel.innerHTML = `<option value="">Mindenki</option>${r.actors.map((a) => `<option ${a === actor ? "selected" : ""}>${esc(a)}</option>`).join("")}`;
   list.innerHTML = r.items.map((i) => `<div class="item"><span aria-hidden="true">${ACT_ICON[i.action] || "•"}</span><div class="grow"><b>${ACT_NAME[i.action] || esc(i.action)}</b>${i.target ? ` · ${esc(i.target)}` : ""}
@@ -372,7 +372,7 @@ export async function render(root) {
     </section>
     <section class="card dev-wide">
       <h3>💾 Biztonsági mentés</h3>
-      <div class="small muted">Az adatbázis teljes másolata (.db): fiókok, beállítások, közös felírások, napló. Személyes adatokat tartalmaz, ne oszd meg. A titkosító kulcs (<code>data/secret.key</code>) nincs benne: azt külön őrizd, nélküle a mentésben lévő KRÉTA-tokenek nem használhatók. Óránként legfeljebb 5 letöltés, mindegyik bekerül a naplóba.</div>
+      <div class="small muted">Az adatbázis teljes másolata egy JSON-fájlban: fiókok, beállítások, közös felírások, napló. Személyes adatokat tartalmaz, ne oszd meg. A titkosító kulcs (<code>data/secret.key</code>) nincs benne: azt külön őrizd, nélküle a mentésben lévő KRÉTA-tokenek nem használhatók. Óránként legfeljebb 5 letöltés, mindegyik bekerül a naplóba.</div>
       <div class="row wrap" style="margin-top:12px"><a class="btn" id="bk" href="/api/site/admin/backup" download>💾 Mentés letöltése</a></div>
     </section>
   </div></div>
