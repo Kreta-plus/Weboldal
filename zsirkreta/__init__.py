@@ -3,40 +3,31 @@ import gzip
 import hashlib
 import json
 import mimetypes
-import time
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import adminlog, db, monitoring, security, site
+from . import adminlog, db, monitoring, release, security, site
 from .config import PUBLIC_DIR, SW_ENABLED, TRUST_PROXY
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
-# A service worker ezeket a fájlokat tárolja el az eszközön (a felület; adat nincs benne).
-SW_EXT = (".html", ".js", ".css", ".svg", ".png", ".otf", ".woff2", ".webmanifest")
-
-
-_sw_cache = {"sig": None, "src": "", "checked": 0.0}
+_sw_cache = {"ver": None, "src": ""}
 
 
 def _sw_current():
     """A service worker kódja, frissen tartva: ha a felület fájljai változnak (pl. git pull szerver-újraindítás nélkül),
-    legfeljebb 5 mp-en belül új verzió jön. A fájlok módosítási idejét nézzük, a tartalmat csak változáskor olvassuk."""
-    now = time.time()
-    if now - _sw_cache["checked"] > 5 or _sw_cache["sig"] is None:
-        _sw_cache["checked"] = now
-        sig = tuple((f.as_posix(), f.stat().st_mtime_ns, f.stat().st_size)
-                    for f in sorted(PUBLIC_DIR.rglob("*")) if f.is_file() and f.suffix in SW_EXT)
-        if sig != _sw_cache["sig"]:
-            _sw_cache["sig"], _sw_cache["src"] = sig, _sw_source()
+    legfeljebb 5 mp-en belül új verzió jön (a verzió a fájlok tartalmából számolt hash, lásd release.assets)."""
+    files, ver = release.assets()
+    if ver != _sw_cache["ver"]:
+        _sw_cache["ver"], _sw_cache["src"] = ver, _sw_source(files, ver)
     return _sw_cache["src"]
 
 
-def _sw_source():
-    """A service worker kódja. A verzió a felület fájljainak tartalmából számolt hash: ha bármelyik fájl változik
-    (új kiadás), a böngésző új service workert lát, letölti az új fájlokat, és a következő indulástól azokat használja."""
+def _sw_source(files, ver):
+    """A service worker kódja. Ha bármelyik felületfájl változik (új kiadás), a böngésző új service workert lát,
+    letölti az új fájlokat, és a következő indulástól azokat használja."""
     if not SW_ENABLED:  # fejlesztéskor: a korábban telepített service worker törli magát és a tárolt fájlokat
         return ("self.addEventListener('install', () => self.skipWaiting());\n"
                 "self.addEventListener('activate', (e) => e.waitUntil((async () => {\n"
@@ -45,14 +36,9 @@ def _sw_source():
                 "  for (const c of await self.clients.matchAll()) c.navigate(c.url);\n"
                 "})()));\n")
     template = Path(__file__).with_name("sw.template.js").read_text(encoding="utf-8")
-    files, h = [], hashlib.sha256(template.encode())  # a service worker saját kódjának változása is új verzió
-    for f in sorted(PUBLIC_DIR.rglob("*")):
-        if f.is_file() and f.suffix in SW_EXT and f.name != "aszf.html":
-            rel = f.relative_to(PUBLIC_DIR).as_posix()
-            h.update(rel.encode() + b"\0" + f.read_bytes())
-            files.append("/" if rel == "index.html" else "/" + rel)
-    return template \
-        .replace("__VERSION__", h.hexdigest()[:12]).replace("__ASSETS__", json.dumps(files))
+    ver = hashlib.sha256((ver + template).encode()).hexdigest()[:12]  # a service worker saját kódjának változása is új verzió
+    # a /js/version.js nem fájl (a szerver adja): a többivel együtt tárolódik, így mindig a tárolt felület verzióját mondja
+    return template.replace("__VERSION__", ver).replace("__ASSETS__", json.dumps(files + ["/js/version.js"]))
 
 
 def create_app():
@@ -123,6 +109,13 @@ def create_app():
     @app.get("/sw.js")
     def service_worker():
         resp = Response(_sw_current(), mimetype="text/javascript")
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    @app.get("/js/version.js")
+    def ui_version():
+        # a felület verziója: az api.js minden kéréshez elküldi (X-KP-V), így a fejlesztői oldal látja, ki fut még régin
+        resp = Response(f'export const VERSION = "{release.assets()[1]}";\n', mimetype="text/javascript")
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 

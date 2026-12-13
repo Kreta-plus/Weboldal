@@ -104,11 +104,19 @@ window.addEventListener("kp:maintenance", async (e) => {
 // Bezárás után az adott szöveg nem jön elő újra (ha a szöveg változik, igen).
 const CLOSED_KEY = "kp_notices_closed";
 const closedNotices = () => { try { return JSON.parse(localStorage.getItem(CLOSED_KEY) || "[]"); } catch { return []; } };
+// a közlemény célzása (az időzítést a szerver kezeli: lejárt vagy még nem kezdődött közleményt nem is küld)
+function forMe(s, user = S.user) {
+  const a = s.announcementAudience || "all";
+  if (a === "phone") return matchMedia("(max-width: 800px)").matches;
+  if (a === "new") return !!user?.created && Date.now() / 1000 - user.created < 7 * 86400;
+  if (a === "schools") return !!user && (s.announcementSchools || []).includes(String(user.inst).toLowerCase());
+  return true;
+}
 function notices() {
   const s = S.site, out = [];
   if (s.maintenanceUpcoming) out.push({ lvl: "warn", ic: "🔧", text: `Karbantartás lesz: ${fmtRange(s.maintenanceFrom, s.maintenanceUntil)}. Ez idő alatt az oldal nem érhető el.` });
   if (s.maintenance && S.user?.admin) out.push({ lvl: "danger", ic: "🔧", text: `Karbantartás folyamatban, a diákok most nem érik el az oldalt${s.maintenanceUntil ? ` (várható vége: ${fmtWhen(s.maintenanceUntil)})` : ""}.` });
-  if (s.announcement) out.push({ lvl: s.announcementLevel || "info", ic: { info: "📢", warn: "⚠️", danger: "⛔" }[s.announcementLevel] || "📢", text: s.announcement });
+  if (s.announcement && forMe(s)) out.push({ lvl: s.announcementLevel || "info", ic: { info: "📢", warn: "⚠️", danger: "⛔" }[s.announcementLevel] || "📢", text: s.announcement });
   // A KRÉTA-kapcsolat hiánya itt nem jelenik meg (csak csendben az állapotsorban és a Beállításokban).
   return out;
 }
@@ -261,7 +269,7 @@ function staleModules(e) {
 // Percenként automatikusan (csak ha látszik az oldal), a gombbal kézzel is, de a kettő együtt is legfeljebb percenként:
 // a szerver megmondja, hány mp múlva lehet újra (wait), és 429 után mennyi a szünet (cooldown).
 // Ha az értesítések be vannak kapcsolva, a háttérben is frissít, csak ritkábban (HIDDEN_MS), és az újakról értesít.
-const AUTO_MS = 60000, HIDDEN_MS = 3 * 60000;
+const AUTO_MS = 60000 /* alap; a fejlesztői oldalon állítható: S.site.autoRefreshSec */, HIDDEN_MS = 3 * 60000;
 let loaded = false, syncing = false, nextAt = 0, autoAt = 0, autoTimer = null, lastRun = 0, note = "", lastErrs = "", pendingRender = false;
 const names = (keys) => keys.map((k) => LABELS[k] || k).join(", ");
 const secs = (t) => Math.max(1, Math.ceil((t - Date.now()) / 1000));
@@ -306,7 +314,7 @@ async function refresh(force, { auto = false } = {}) {
 
 function scheduleAuto(r) {
   clearTimeout(autoTimer);
-  const ms = Math.max(AUTO_MS, (r?.wait || 0) * 1000, (r?.cooldown || 0) * 1000) + 500 + Math.random() * 1500;
+  const ms = Math.max((S.site?.autoRefreshSec || AUTO_MS / 1000) * 1000, (r?.wait || 0) * 1000, (r?.cooldown || 0) * 1000) + 500 + Math.random() * 1500;
   autoAt = Date.now() + ms;
   autoTimer = setTimeout(autoTick, ms);
 }

@@ -132,7 +132,7 @@ def me():
     return jsonify(
         loggedIn=True,
         user={"id": row["id"], "inst": row["inst"], "name": row["name"], "needsLogin": not kr and row["inst"] != demo.DEMO_INST,
-              "kreta": kr, "email": row["email"], "admin": security.is_admin(row),
+              "kreta": kr, "email": row["email"], "admin": security.is_admin(row), "created": row["created"],
               "session": {"created": s["c"], "expires": s["e"] or None, "keep": s["k"]}},
     )
 

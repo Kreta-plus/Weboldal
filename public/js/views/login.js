@@ -13,7 +13,9 @@ export function renderLogin(root, onDone, { back } = {}) {
   const site = S.site || {}, when = fmtRange(site.maintenanceFrom, site.maintenanceUntil), notes = [];
   if (site.maintenance) notes.push(["warn", "🔧", `<b>Karbantartás.</b> ${esc(site.maintenanceText)}${when ? ` <b>${esc(when)}</b>.` : ""} Most csak a fejlesztők tudnak belépni.`]);
   else if (site.maintenanceUpcoming) notes.push(["warn", "🔧", `Karbantartás lesz: <b>${esc(when)}</b>. Ez idő alatt az oldal nem érhető el.`]);
-  if (site.announcement) notes.push([site.announcementLevel || "info", "📢", linkify(site.announcement)]);
+  // belépés előtt csak a mindenkinek / telefonra szóló közlemény látszik (az iskola és a regisztráció ideje még nem ismert)
+  const aud = site.announcementAudience || "all";
+  if (site.announcement && (aud === "all" || (aud === "phone" && matchMedia("(max-width: 800px)").matches))) notes.push([site.announcementLevel || "info", "📢", linkify(site.announcement)]);
   const notice = notes.map(([lvl, ic, html]) => `<div class="announce ${esc(lvl)}"><span class="announce-ic" aria-hidden="true">${ic}</span><div class="grow">${html}</div></div>`).join("");
   root.innerHTML = `<div class="login-wrap"><div class="card login">
     <div class="hero"><img class="logo" src="/img/logo.svg" alt=""><h1>Fecnify</h1><div class="muted">Jegyek, órarend, statisztikák, a saját neveiddel.</div></div>

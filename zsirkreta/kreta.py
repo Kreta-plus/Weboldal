@@ -26,7 +26,7 @@ import requests.adapters
 from flask import g
 
 from . import config as C
-from . import db, demo, security, site
+from . import db, demo, metrics, perf, security, site
 
 
 class KretaError(Exception):
@@ -170,6 +170,7 @@ def login_with_password(user, pw, inst):
     print("[KRÉTA] belépés nyoma:\n  " + "\n  ".join(trace) + f"\n  hiba: {err}")
 
     # tartalék: a régi közvetlen jelszavas módszer
+    t0 = time.time()
     try:
         r = requests.post(
             f"{C.IDP}/connect/token",
@@ -257,6 +258,7 @@ def _lost():
 def _token_call(rt):
     """Egy megújítás a KRÉTA-nál. Visszaad: a token-válasz (dict), vagy None, ha a KRÉTA véglegesen elutasította
     a megújító tokent (invalid_grant). Átmeneti hibánál KretaError (net) – ilyenkor a token megmarad."""
+    t0 = time.time()
     try:
         r = requests.post(
             f"{C.IDP}/connect/token",
@@ -265,12 +267,16 @@ def _token_call(rt):
             timeout=15,
         )
     except requests.RequestException as e:
+        metrics.record([("token", "enet", 0)])
         raise KretaError("A KRÉTA nem elérhető", 502, "net", str(e))
     try:
         j = r.json() if r.content else {}
     except ValueError:
         j = {}
-    if r.ok and isinstance(j, dict) and "access_token" in j:
+    ms = (time.time() - t0) * 1000
+    good = r.ok and isinstance(j, dict) and "access_token" in j
+    metrics.record([("token", "ok" if good else "e401" if r.status_code in (400, 401) else metrics.kind_of(r)[0], ms)])
+    if good:
         return j
     print(f"[KRÉTA] token megújítás: {r.status_code} {str(j)[:200]}")
     if r.status_code in (400, 401):  # a KRÉTA nem fogadja el ezt a tokent (bármi is a hiba szövege): ne kérdezzük újra
@@ -390,6 +396,7 @@ def fetch_many(uid, reqs):
     Visszaad: {kulcs: {"data":..., "meta":{...}} vagy KretaError}. Kivételt nem dob: ha a KRÉTA-token nem használható,
     a tárolt adat jön (g.kreta_lost jelzi), a felhasználó belépve marad.
     A tárolt (még friss) adat azonnal jön; amit a KRÉTA-tól kell kérni, az egyetlen tokennel, párhuzamosan megy ki."""
+    perf.sync()  # a fejlesztői oldalon állított tempó és gyorsítótár-idők
     out, jobs = {}, []
     u = db.one("SELECT inst FROM users WHERE id=?", (uid,))
     now = time.time()
@@ -445,8 +452,10 @@ def fetch_many(uid, reqs):
         wait = _last_call.get(uid, 0) + C.MIN_GAP + random.uniform(0, 0.15) - time.time()
         if wait > 0:
             time.sleep(wait)
+        seen = []  # minden KRÉTA-válasz (az újrapróbáltak is) az állapotfigyelőhöz
         try:
             resps = _get_all(pending, _access())
+            seen += zip(pending, resps)
             codes = [getattr(r, "status_code", 0) for r in resps]
             # Csak akkor a token a hibás, ha MINDEN válaszolt kérés 401: ilyenkor egyszer megújítjuk és újrapróbáljuk.
             # Ha más kérések sikerültek, a token jó, az a 401 csak az adott adat hibája (nem újítunk feleslegesen).
@@ -454,12 +463,14 @@ def fetch_many(uid, reqs):
                 again = [i for i, c in enumerate(codes) if c == 401]
                 for i, r in zip(again, _get_all([pending[i] for i in again], _access(force_refresh=True))):
                     resps[i] = r
+                    seen.append((pending[i], r))
                 if all(getattr(resps[i], "status_code", 0) == 401 for i in again):
                     g.kreta_lost = True  # friss tokennel is elutasít: a tárolt adat marad, nem léptetünk ki
         except KretaError as e:
             return fail_all(pending, e)
         finally:
             _last_call[uid] = time.time()
+            metrics.record([(j["what"], *metrics.kind_of(r)) for j, r in seen])
 
     for j, r in zip(pending, resps):
         out[j["key"]] = _result(uid, j, r, stale_or)

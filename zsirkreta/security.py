@@ -243,8 +243,10 @@ def load_session():
         return None
     if row["blocked"]:  # letiltott fiók (a letiltás a számlálót is lépteti, ez csak biztonsági háló)
         return None
-    if now - (row["last_seen"] or 0) > 600:
-        db.run("UPDATE users SET last_seen=? WHERE id=?", (now, row["id"]))
+    ver = request.headers.get("X-KP-V", "")[:16]  # a felület verziója (a fejlesztői kiadás-információhoz)
+    ver = ver if ver.isalnum() else ""
+    if now - (row["last_seen"] or 0) > 600 or (ver and ver != row.get("client_ver")):
+        db.run("UPDATE users SET last_seen=?, client_ver=COALESCE(?, client_ver) WHERE id=?", (now, ver or None, row["id"]))
     g.sess = sess
     if not sess.get("e") and now - sess.get("w", 0) > RENEW_AFTER:
         session_changed()

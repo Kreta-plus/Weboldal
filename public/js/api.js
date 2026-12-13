@@ -1,5 +1,7 @@
+import { VERSION } from "./version.js"; // a szerver adja; a fejlesztői oldal ebből látja, ki fut még régi felületen
+
 export async function api(method, path, body) {
-  const opt = { method, headers: { "X-KP": "1" }, credentials: "same-origin" };
+  const opt = { method, headers: { "X-KP": "1", "X-KP-V": VERSION }, credentials: "same-origin" };
   if (body !== undefined) {
     opt.headers["Content-Type"] = "application/json";
     opt.body = JSON.stringify(body);

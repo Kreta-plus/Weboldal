@@ -9,24 +9,31 @@ from . import db
 
 KEEP = 365 * 86400  # ennyi ideig marad meg egy bejegyzés
 TZ = ZoneInfo("Europe/Budapest")
-ACTIONS = ("settings", "user.logout", "user.block", "user.unblock", "user.delete", "shared.delete", "backup")
+ACTIONS = ("settings", "perf", "user.logout", "user.block", "user.unblock", "user.delete", "user.cache", "shared.delete", "backup")
 
 # a beállítások olvasható neve a naplóban
 LABELS = {
-    "announcement": "Közlemény", "announcementLevel": "Közlemény szintje", "maintenance": "Karbantartás",
+    "announcement": "Közlemény", "announcementLevel": "Közlemény szintje", "announcementFrom": "Közlemény kezdete",
+    "announcementUntil": "Közlemény vége", "announcementAudience": "Közlemény célközönsége", "announcementSchools": "Közlemény iskolái",
+    "maintenance": "Karbantartás",
     "maintenanceText": "Karbantartás üzenete", "maintenanceFrom": "Karbantartás kezdete", "maintenanceUntil": "Karbantartás vége",
     "demoEnabled": "Teszt fiók", "feedbackEnabled": "Üzenetküldés", "aiPromptEnabled": "AI prompt másolása",
     "testGroupsEnabled": "Teszt fiók: osztály, csoport, iskola", "sharedEnabled": "Közös felírás",
     "emailLoginEnabled": "E-mailes belépés", "newAccountsEnabled": "Új fiókok", "discordInvite": "Discord-meghívó",
 }
-_TIMES = ("maintenanceFrom", "maintenanceUntil")
+_TIMES = ("maintenanceFrom", "maintenanceUntil", "announcementFrom", "announcementUntil")
+_AUD = {"all": "mindenki", "phone": "csak telefonon", "new": "új diákok", "schools": "megadott iskolák"}
 
 
 def _val(key, v):
     if isinstance(v, bool):
         return "be" if v else "ki"
-    if v is None or v == "":
+    if v is None or v == "" or v == []:
         return "nincs"
+    if key == "announcementAudience":
+        return _AUD.get(v, v)
+    if isinstance(v, list):
+        v = ", ".join(v)
     if key in _TIMES:
         return dt.datetime.fromtimestamp(v, TZ).strftime("%Y.%m.%d. %H:%M")
     v = str(v).replace("\n", " ")

@@ -6,7 +6,7 @@ import time
 from flask import Blueprint, g, jsonify, request
 
 from .. import config as C
-from .. import db, demo, kreta, security
+from .. import db, demo, kreta, metrics, perf, security
 
 bp = Blueprint("data", __name__, url_prefix="/api/data")
 
@@ -56,6 +56,7 @@ def bundle():
     adjuk és throttled=true, wait=hány mp múlva lehet újra. refreshed: jött-e bármi ténylegesen a KRÉTA-ból.
     """
     uid = g.user["id"]
+    perf.sync()  # a kézi frissítés gyakorisága is a fejlesztői oldalról állítható
     force = throttled = False
     if request.args.get("force") == "1":
         with _force_guard:
@@ -74,6 +75,8 @@ def bundle():
     if force:
         _last_force[uid] = time.time()
     metas = [v["meta"] for v in out.values() if "meta" in v]
+    if g.user["inst"] != demo.DEMO_INST:  # az állapotfigyelőhöz: van-e most használható KRÉTA-kapcsolata
+        metrics.user_state(g.user, bool(g.get("kreta_lost")), any(not m["cached"] for m in metas))
     return jsonify(
         items=out,
         refreshed=any(not m["cached"] for m in metas),

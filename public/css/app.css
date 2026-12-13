@@ -842,3 +842,33 @@ html[data-theme="light"] .tag.warn { color: color-mix(in srgb, var(--g3) 70%, #0
   .les-btn:hover { background: var(--surface); }
   .nav a:hover { background: none; }
 }
+
+/* ---------- fejlesztői oldal: KRÉTA állapot, teljesítmény, adatlap, közlemény ---------- */
+.maint-st.ann-active { box-shadow: inset 4px 0 0 var(--g5); }
+.maint-st.ann-scheduled { box-shadow: inset 4px 0 0 #ff9f43; }
+.kh-verdict { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-inner); background: var(--surface2); font-weight: 650; box-shadow: inset 4px 0 0 var(--border); }
+.kh-verdict.ok { box-shadow: inset 4px 0 0 var(--g5); }
+.kh-verdict.warn { box-shadow: inset 4px 0 0 var(--g3); }
+.kh-verdict.bad { box-shadow: inset 4px 0 0 var(--g1); }
+.kh-bars { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px; height: 110px; align-items: end; }
+.kh-bar { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 0; }
+.kh-bar > span { height: 16px; font-size: .7rem; color: var(--muted); text-align: center; white-space: nowrap; overflow: visible; display: flex; justify-content: center; }
+.kh-col { display: flex; flex-direction: column; justify-content: flex-start; min-height: 2px; border-radius: 4px 4px 2px 2px; background: color-mix(in srgb, var(--accent) 70%, transparent); overflow: hidden; }
+.kh-err { background: var(--g1); }
+.kh-tbl { overflow-x: auto; margin-top: 14px; }
+.kh-tbl table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.kh-tbl th, .kh-tbl td { padding: 7px 8px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.kh-tbl th:first-child, .kh-tbl tbody th { text-align: left; font-weight: 650; }
+.kh-tbl thead th { color: var(--muted); font-size: .78rem; font-weight: 650; }
+.kh-num { width: 110px; }
+.kh-ttl { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.kh-ttl .f { display: grid; gap: 4px; }
+.kh-ttl .kh-num { width: 100%; }
+.dev-info { margin: -2px 0 8px; padding: 12px 14px; border-radius: var(--r-inner); background: var(--surface2); }
+.dev-kvs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 16px; }
+.dev-kv { display: grid; gap: 2px; font-size: .875rem; min-width: 0; }
+.dev-kv > span { font-size: .78rem; }
+.dev-kv > b { font-weight: 600; overflow-wrap: anywhere; }
+.dev-cache { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 800px) { .kh-bars { height: 80px; gap: 2px; } .kh-num { width: 90px; } }
+#devkreta .grid > *, #devkreta .card { min-width: 0; } /* a széles táblázat görgethető marad, nem nyújtja ki a kártyát */

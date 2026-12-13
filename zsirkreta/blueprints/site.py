@@ -6,8 +6,8 @@ import time
 
 from flask import Blueprint, g, jsonify, request, send_file
 
-from .. import adminlog, db, discord, monitoring, security, site
-from ..config import ADMIN_EMAILS, DEMO_ENABLED, DEV_CODE, DEV_CODE_OFF, GLITCHTIP_ENV
+from .. import adminlog, db, discord, kreta, metrics, monitoring, perf, release, security, site
+from ..config import ADMIN_EMAILS, DEMO_ENABLED, DEV_CODE, DEV_CODE_OFF, GLITCHTIP_ENV, SW_ENABLED
 from ..demo import DEMO_INST
 
 bp = Blueprint("site", __name__, url_prefix="/api/site")
@@ -35,6 +35,7 @@ def admin_get():
     return jsonify(
         settings=s,
         maintenanceStatus=site.maintenance_status(s),
+        announcementStatus=site.announcement_status(s),
         stats={
             "users": _count("SELECT COUNT(*) FROM users WHERE inst<>?", DEMO_INST),
             "newWeek": _count("SELECT COUNT(*) FROM users WHERE inst<>? AND created>?", DEMO_INST, now - 7 * 86400),
@@ -55,8 +56,47 @@ def admin_get():
         },
         devs=devs,
         system={"env": GLITCHTIP_ENV, "glitchtip": monitoring.enabled, "discordWebhook": discord.enabled(),
-                "devCode": bool(DEV_CODE), "devCodeOff": DEV_CODE_OFF, "demoAllowed": DEMO_ENABLED},
+                "devCode": bool(DEV_CODE), "devCodeOff": DEV_CODE_OFF, "demoAllowed": DEMO_ENABLED, "swEnabled": SW_ENABLED},
+        release=_release(now),
     )
+
+
+def _release(now):
+    """A futó kiadás és hogy az elmúlt 7 napban aktív diákok melyik felület-verziót használták legutóbb."""
+    info = release.info()
+    rows = db.all_("SELECT client_ver AS v, COUNT(*) AS n, MAX(last_seen) AS seen FROM users WHERE last_seen>? AND client_ver IS NOT NULL "
+                   "GROUP BY client_ver ORDER BY MAX(last_seen) DESC LIMIT 8", (now - 7 * 86400,))
+    unknown = _count("SELECT COUNT(*) FROM users WHERE last_seen>? AND client_ver IS NULL", now - 7 * 86400)
+    return {**info, "clients": [{"ver": r["v"], "users": r["n"], "seen": r["seen"], "current": r["v"] == info["uiVersion"]} for r in rows],
+            "clientsUnknown": unknown}
+
+
+# ---- KRÉTA állapotfigyelő és teljesítmény-beállítások ----
+@bp.get("/admin/kreta")
+@security.admin_required
+def admin_kreta():
+    now = time.time()
+    return jsonify(
+        **metrics.summary(now),
+        lost=_count("SELECT COUNT(*) FROM users WHERE kreta_lost IS NOT NULL AND inst<>? AND last_seen>?", DEMO_INST, now - 7 * 86400),
+        lostNew=_count("SELECT COUNT(*) FROM users WHERE kreta_lost>? AND inst<>?", now - 86400, DEMO_INST),
+        cooldowns=sum(1 for v in kreta._cooldown.values() if v > now),  # csak ebben a szerverfolyamatban
+        perf=perf.get(fresh=True), perfDefaults=perf.DEFAULTS,
+        perfLimits={**{k: v[:2] for k, v in perf.LIMITS.items()}, "cacheTtl": perf.TTL_LIMITS},
+    )
+
+
+@bp.put("/admin/perf")
+@security.admin_required
+def admin_perf():
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict):
+        return jsonify(error="Érvénytelen kérés"), 400
+    old = perf.get(fresh=True)
+    saved = perf.save({**old, **d, "cacheTtl": {**old["cacheTtl"], **(d.get("cacheTtl") if isinstance(d.get("cacheTtl"), dict) else {})}})
+    if (diff := perf.diff(old, saved)):
+        adminlog.add("perf", diff)
+    return jsonify(perf=saved)
 
 
 def _db_size():
@@ -101,6 +141,38 @@ def _target(uid):
     if security.is_admin(r):
         return None, (jsonify(error="Fejlesztői fiókot innen nem lehet kezelni"), 403)
     return r, None
+
+
+@bp.get("/admin/users/<int:uid>")
+@security.admin_required
+def admin_user_detail(uid):
+    """Egy diák adatlapja a hibakereséshez: állapotok és időpontok. A KRÉTA-adatainak tartalmát (jegyek stb.) nem mutatja."""
+    r = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    if not r:
+        return jsonify(error="Nincs ilyen felhasználó"), 404
+    cache = db.all_("SELECT ckey, fetched_at, LENGTH(body) AS size FROM cache WHERE user_id=? ORDER BY fetched_at DESC", (uid,))
+    prefs = db.one("SELECT updated, LENGTH(body) AS size FROM prefs WHERE user_id=?", (uid,))
+    return jsonify(
+        id=r["id"], name=r["name"] or "", inst=r["inst"], username=r["username"] or "", email=r["email"] or "",
+        created=r["created"], lastLogin=r["last_login"], lastSeen=r["last_seen"], blocked=r["blocked"], blockedReason=r["blocked_reason"] or "",
+        admin=security.is_admin(r), demo=r["inst"] == DEMO_INST, me=r["id"] == g.user["id"],
+        emailToken=bool(r["rt_wrap"]), kretaLost=r["kreta_lost"], clientVer=r["client_ver"], uiVersion=release.assets()[1],
+        shared=_count("SELECT COUNT(*) FROM shared_items WHERE author_id=?", uid),
+        prefs={"updated": prefs["updated"], "size": prefs["size"]} if prefs else None,
+        cache=[{"key": c["ckey"], "fetchedAt": c["fetched_at"], "size": c["size"]} for c in cache],
+    )
+
+
+@bp.post("/admin/users/<int:uid>/cache-clear")
+@security.admin_required
+def admin_user_cache_clear(uid):
+    """A diák tárolt KRÉTA-adatainak törlése: a következő frissítéskor minden frissen jön (pl. beragadt, hibás adatnál)."""
+    r = db.one("SELECT id, name, email, inst FROM users WHERE id=?", (uid,))
+    if not r:
+        return jsonify(error="Nincs ilyen felhasználó"), 404
+    n = db.run("DELETE FROM cache WHERE user_id=?", (uid,)).rowcount
+    adminlog.add("user.cache", f"Tárolt KRÉTA-adat törlése ({n} tétel)", adminlog.who(r))
+    return jsonify(ok=True, deleted=n)
 
 
 @bp.post("/admin/users/<int:uid>/logout")
@@ -219,8 +291,12 @@ def admin_put():
     clean = site.sanitize({**site.get(), **d})
     if clean["maintenanceFrom"] and clean["maintenanceUntil"] and clean["maintenanceUntil"] <= clean["maintenanceFrom"]:
         return jsonify(error="A karbantartás vége legyen később, mint a kezdete"), 400
+    if clean["announcementFrom"] and clean["announcementUntil"] and clean["announcementUntil"] <= clean["announcementFrom"]:
+        return jsonify(error="A közlemény vége legyen később, mint a kezdete"), 400
+    if clean["announcementAudience"] == "schools" and not clean["announcementSchools"]:
+        return jsonify(error="Add meg, melyik iskoláknak szól a közlemény (KRÉTA-intézménykód, pl. klik035046001)"), 400
     old = site.get()
     saved = site.save(clean)
     if (diff := adminlog.settings_diff(old, saved)):
         adminlog.add("settings", diff)
-    return jsonify(settings=saved, maintenanceStatus=site.maintenance_status(saved))
+    return jsonify(settings=saved, maintenanceStatus=site.maintenance_status(saved), announcementStatus=site.announcement_status(saved))

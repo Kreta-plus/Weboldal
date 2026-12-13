@@ -88,10 +88,25 @@ CREATE TABLE IF NOT EXISTS admin_log (
     summary    TEXT NOT NULL              -- egy mondat: mi történt
 );
 CREATE INDEX IF NOT EXISTS idx_admin_log ON admin_log(ts);
+-- KRÉTA-kérések óránkénti összesítése a fejlesztői állapotfigyelőhöz (8 napig marad meg; tartalom nincs benne)
+CREATE TABLE IF NOT EXISTS kreta_stats (
+    hour   BIGINT NOT NULL,                  -- az óra sorszáma (Unix-idő // 3600)
+    what   TEXT NOT NULL,                    -- az adat (jegyek, orarend, …) vagy „token” (megújítás)
+    ok     INTEGER NOT NULL DEFAULT 0,       -- sikeres
+    e401   INTEGER NOT NULL DEFAULT 0,       -- 401 (tokennél: a KRÉTA elutasította)
+    e429   INTEGER NOT NULL DEFAULT 0,       -- 429 / 403: a KRÉTA lassít
+    eother INTEGER NOT NULL DEFAULT 0,       -- egyéb HTTP-hiba
+    enet   INTEGER NOT NULL DEFAULT 0,       -- hálózati hiba, időtúllépés
+    ms     DOUBLE PRECISION NOT NULL DEFAULT 0, -- a válaszidők összege (átlag: ms / a válaszolt kérések száma)
+    PRIMARY KEY (hour, what)
+);
 """
 
 # utólag felvett oszlopok: (tábla, oszlop, típus); a meglévő adatbázisokba ADD COLUMN IF NOT EXISTS kerül
-MIGRATIONS = []
+MIGRATIONS = [
+    ("users", "kreta_lost", "DOUBLE PRECISION"),  # mióta nincs használható KRÉTA-tokenje (csak tárolt adatot lát); NULL: rendben
+    ("users", "client_ver", "TEXT"),              # a felület verziója, amit legutóbb használt (a fejlesztői kiadás-információhoz)
+]
 
 # a táblák a függőségeik sorrendjében (mentéshez, átköltöztetéshez)
 TABLES = ("users", "site", "attempts", "cache", "prefs", "shared_items", "admin_log")

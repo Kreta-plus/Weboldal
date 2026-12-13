@@ -9,6 +9,10 @@ from .config import DISCORD_INVITE
 DEFAULTS = {
     "announcement": "",            # közlemény minden felhasználónak a felület tetején (üres: nincs)
     "announcementLevel": "info",   # info | warn | danger
+    "announcementFrom": None,      # ettől látszik (Unix-idő, mp; None: azonnal)
+    "announcementUntil": None,     # eddig látszik (None: amíg ki nem törlöd)
+    "announcementAudience": "all", # all | phone (csak telefonon) | new (az elmúlt 7 napban regisztráltak) | schools
+    "announcementSchools": [],     # audience=schools: ezeknek az iskoláknak (KRÉTA-intézménykód)
     "maintenance": False,          # karbantartás: közben csak a fejlesztők használhatják az oldalt
     "maintenanceText": "Karbantartás miatt az oldal most nem elérhető. Hamarosan visszajövünk!",
     "maintenanceFrom": None,       # ütemezett kezdet (Unix-idő, mp): ekkor magától indul, előtte a diákok előre látják
@@ -23,7 +27,8 @@ DEFAULTS = {
     "discordInvite": DISCORD_INVITE,
 }
 LEVELS = ("info", "warn", "danger")
-PUBLIC = ("announcement", "announcementLevel", "maintenanceText", "maintenanceFrom", "maintenanceUntil", "demoEnabled", "feedbackEnabled", "aiPromptEnabled", "testGroupsEnabled",
+AUDIENCES = ("all", "phone", "new", "schools")
+PUBLIC = ("announcement", "announcementLevel", "announcementAudience", "announcementSchools", "maintenanceText", "maintenanceFrom", "maintenanceUntil", "demoEnabled", "feedbackEnabled", "aiPromptEnabled", "testGroupsEnabled",
           "sharedEnabled", "emailLoginEnabled", "newAccountsEnabled")
 _INVITE = re.compile(r"https://(discord\.gg|discord\.com/invite)/[\w-]{2,64}")
 
@@ -47,6 +52,10 @@ def sanitize(d):
         return out
     out["announcement"] = _txt(d.get("announcement"), 300)
     out["announcementLevel"] = d.get("announcementLevel") if d.get("announcementLevel") in LEVELS else "info"
+    out["announcementFrom"] = _ts(d.get("announcementFrom"))
+    out["announcementUntil"] = _ts(d.get("announcementUntil"))
+    out["announcementAudience"] = d.get("announcementAudience") if d.get("announcementAudience") in AUDIENCES else "all"
+    out["announcementSchools"] = schools(d.get("announcementSchools"))
     out["maintenance"] = bool(d.get("maintenance", False))
     out["maintenanceText"] = _txt(d.get("maintenanceText"), 300) or DEFAULTS["maintenanceText"]
     out["maintenanceFrom"] = _ts(d.get("maintenanceFrom"))
@@ -60,6 +69,30 @@ def sanitize(d):
     inv = _txt(d.get("discordInvite"), 120)
     out["discordInvite"] = inv if valid_invite(inv) else DEFAULTS["discordInvite"]
     return out
+
+
+def schools(v):
+    """Iskolakódok listája (vesszővel, szóközzel vagy listában), kisbetűsen, legfeljebb 30."""
+    items = v if isinstance(v, list) else re.split(r"[\s,;]+", v) if isinstance(v, str) else []
+    out = []
+    for x in items:
+        x = x.strip().lower() if isinstance(x, str) else ""
+        if re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,39}", x) and x not in out:
+            out.append(x)
+    return out[:30]
+
+
+def announcement_status(s=None, now=None):
+    """A közlemény állapota: off (nincs) | scheduled (később jelenik meg) | active | ended (lejárt)."""
+    s = s or get()
+    now = time.time() if now is None else now
+    if not s["announcement"]:
+        return "off"
+    if s["announcementUntil"] is not None and now >= s["announcementUntil"]:
+        return "ended"
+    if s["announcementFrom"] is not None and now < s["announcementFrom"]:
+        return "scheduled"
+    return "active"
 
 
 def get():
@@ -94,6 +127,11 @@ def maintenance_status(s=None, now=None):
 
 def public():
     """Ami mindenkinek kell (belépőoldal, közlemény, karbantartás); a meghívó a saját végpontján jön."""
+    from . import perf  # körkörös import elkerülése
     s = get()
     status = maintenance_status(s)
-    return {**{k: s[k] for k in PUBLIC}, "maintenance": status == "active", "maintenanceUpcoming": status == "scheduled"}
+    out = {**{k: s[k] for k in PUBLIC}, "maintenance": status == "active", "maintenanceUpcoming": status == "scheduled",
+           "autoRefreshSec": perf.get()["autoRefresh"]}
+    if announcement_status(s) != "active":  # az ütemezett vagy lejárt közlemény nem megy ki (a felület percenként újrakérdezi)
+        out["announcement"] = ""
+    return out
