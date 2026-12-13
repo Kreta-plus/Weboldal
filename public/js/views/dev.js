@@ -34,6 +34,25 @@ function statsCard(st) {
     </section>`;
 }
 
+// androidos app: hányan használják, mennyire aktívak, weben is vagy csak az appban, és melyik verzióval
+function androidCard(a) {
+  const n = (v, l, sub = "") => `<div class="item"><div class="grow">${l}${sub ? `<div class="small muted">${sub}</div>` : ""}</div><b>${v}</b></div>`;
+  const pct = (x, t) => (t ? ` (${Math.round((x / t) * 100)}%)` : "");
+  return `<section class="card">
+      <h3>🤖 Androidos app</h3>
+      ${a.users ? `<div class="list">
+        ${n(a.users, "Diák, aki használta az appot", `+${a.newWeek} az elmúlt 7 napban · +${a.newMonth} az elmúlt 30 napban`)}
+        ${n(a.active24h, "Aktív az appban az elmúlt napban", `${a.active7d} az elmúlt 7 napban · ${a.active30d} az elmúlt 30 napban`)}
+        ${n(`${a.active7d} / ${a.all7d}`, "Az appot használók aránya", `az elmúlt 7 napban aktív diákok közül${pct(a.active7d, a.all7d)}`)}
+        ${n(a.only7d, "Csak az appot használja", `${a.both7d} a weboldalt is · ${a.web7d} diák használta a weboldalt (az elmúlt 7 napban)`)}
+        ${a.demo ? n(a.demo, "Teszt fiók az appból") : ""}
+      </div>
+      ${a.versions.length ? `<div class="small muted" style="margin:12px 0 4px">Verziók (az elmúlt 30 napban aktívak)</div>
+      <div class="dev-cache">${a.versions.map((v) => `<span class="chip ${v.latest ? "ok" : ""}"><code>${esc(v.ver)}</code> · ${v.users} diák${v.latest ? " · legújabb" : ` · utoljára ${ago(v.seen)}`}</span>`).join("")}</div>` : ""}`
+      : `<div class="empty small">Még senki nem használta az androidos appot. Az app a 2.6-os verziótól jelzi magát (<code>X-KP-App</code> fejléc).</div>`}
+    </section>`;
+}
+
 // kiadás: melyik commit fut, mióta, és a diákok melyik felület-verziót használják (az elmúlt 7 napban aktívak)
 function releaseCard(r, sys) {
   const short = (h) => (h ? esc(h.slice(0, 8)) : "–");
@@ -60,7 +79,7 @@ async function usersCard(box, q = "") {
   try { r = await get(`/api/site/admin/users?q=${encodeURIComponent(q)}${onlyBlocked ? "&blocked=1" : ""}`); } catch (e) { list.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   box.querySelector(".dev-total").textContent = q || onlyBlocked ? `${r.total} találat` : `${r.total} fiók, a legutóbb aktívak`;
   list.innerHTML = r.users.map((u) => `<div class="item dev-u"><div class="grow"><b>${esc(u.name || (u.demo ? "Teszt fiók" : "Név még nincs betöltve"))}</b>
-      ${u.admin ? `<span class="chip">🧑‍💻 fejlesztő</span>` : ""}${u.demo ? `<span class="chip">🧪 teszt</span>` : ""}${u.me ? `<span class="chip ok">te</span>` : ""}${u.blocked ? `<span class="chip bad">⛔ letiltva</span>` : ""}
+      ${u.admin ? `<span class="chip">🧑‍💻 fejlesztő</span>` : ""}${u.demo ? `<span class="chip">🧪 teszt</span>` : ""}${u.me ? `<span class="chip ok">te</span>` : ""}${u.blocked ? `<span class="chip bad">⛔ letiltva</span>` : ""}${u.androidSeen ? `<span class="chip" title="Androidos app, utoljára ${ago(u.androidSeen)}">🤖 ${esc(u.androidVer || "android")}</span>` : ""}
       <div class="small muted">${esc(u.inst)}${u.email ? ` · ✉️ ${esc(u.email)}` : ""} · regisztrált: ${fmtFull(u.created * 1000)}${u.lastSeen ? ` · aktív: ${ago(u.lastSeen)}` : ""}${u.shared ? ` · ${u.shared} közös felírás` : ""}</div>
       ${u.blocked ? `<div class="small dev-blk">Letiltva ${ago(u.blocked)}${u.blockedReason ? ` · oka: ${esc(u.blockedReason)}` : " · ok nélkül"}</div>` : ""}</div>
       <div class="row" style="gap:6px"><button class="btn sm" data-info="${u.id}" aria-expanded="false">Adatlap</button></div>
@@ -106,7 +125,9 @@ async function userInfo(btn) {
       ${kv("Regisztrált", when(u.created))}${kv("Utolsó belépés", when(u.lastLogin))}${kv("Utoljára aktív", when(u.lastSeen))}
       ${kv("KRÉTA-kapcsolat", kreta)}
       ${kv("E-mailes belépés", u.email ? `${esc(u.email)}${u.emailToken ? " · KRÉTA-token mentve" : " · KRÉTA-token nélkül"}` : "nincs")}
+      ${kv("Weboldal", u.webSeen ? `utoljára ${ago(u.webSeen)}` : "–")}
       ${kv("Felület verziója", ver)}
+      ${kv("Androidos app", u.androidSeen ? `${esc(u.androidVer)} · utoljára ${ago(u.androidSeen)} · először ${fmtFull(u.androidFirst * 1000)}` : "nem használta")}
       ${kv("Beállítások", u.prefs ? `${size(u.prefs.size)}, módosítva ${ago(u.prefs.updated)}` : "alapértelmezett")}
       ${kv("Közös felírás", u.shared)}
     </div>
@@ -258,7 +279,7 @@ function maintStatus(ms, s) {
 }
 
 export async function render(root) {
-  root.innerHTML = `<div class="topbar"><div><h1>Fejlesztői oldal</h1><div class="sub">Betöltés…</div></div></div><div class="grid g4">${"<div class='skeleton'></div>".repeat(4)}</div>`;
+  root.innerHTML = `<div class="topbar"><div><h1>Fejlesztői oldal</h1><div class="sub">Betöltés…</div></div></div><div class="grid g4 kp5">${"<div class='skeleton'></div>".repeat(5)}</div>`;
   let d;
   try { d = await get("/api/site/admin"); } catch (e) { root.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
   const s = d.settings, st = d.stats, sys = d.system, ms = d.maintenanceStatus, as = d.announcementStatus;
@@ -268,11 +289,12 @@ export async function render(root) {
   <div class="seg dev-tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${l}</button>`).join("")}</div>
 
   <div ${blk("overview")}>
-    <div class="grid g4 kp">
+    <div class="grid g4 kp kp5">
       <div class="card kpi"><div class="v">${st.users}</div><div class="l">Diák (KRÉTA-fiók)</div><div class="d">+${st.newWeek} az elmúlt 7 napban</div></div>
-      <div class="card kpi"><div class="v">${st.active24h}</div><div class="l">Aktív az elmúlt napban</div><div class="d">${st.active7d} az elmúlt 7 napban</div></div>
+      <div class="card kpi"><div class="v">${st.active24h}</div><div class="l">Aktív az elmúlt napban</div><div class="d">${st.active7d} az elmúlt 7 napban · 🤖 ${d.android.active24h} az appban</div></div>
       <div class="card kpi"><div class="v">${st.email}</div><div class="l">E-mailes belépés</div><div class="d">${d.devs.filter((x) => x.claimed).length} fejlesztői fiók</div></div>
       <div class="card kpi"><div class="v">${st.demo}</div><div class="l">Teszt fiók</div><div class="d">7 nap után törlődnek</div></div>
+      <div class="card kpi"><div class="v">${d.android.users}</div><div class="l">🤖 Androidos app</div><div class="d">${d.android.active7d} aktív az elmúlt 7 napban · +${d.android.newWeek} új</div></div>
     </div>
     <div class="grid g2 dev">
       <section class="card">
@@ -285,6 +307,7 @@ export async function render(root) {
         <div class="row wrap" style="margin-top:12px"><button type="button" class="btn sm" data-go="settings">⚙️ Beállítások módosítása</button></div>
       </section>
       ${statsCard(st)}
+      ${androidCard(d.android)}
       <section class="card">
         <h3>🖥️ Rendszer</h3>
         <div class="list">

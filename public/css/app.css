@@ -203,6 +203,11 @@ html[data-cards="glass"] .card { background: color-mix(in srgb, var(--surface) 6
 .g4.kp > .kpi:nth-child(2) { background: var(--hl-sky); }
 .g4.kp > .kpi:nth-child(3) { background: var(--hl-pink); }
 .g4.kp > .kpi:nth-child(4) { background: var(--hl-mint); }
+.g4.kp > .kpi:nth-child(5) { background: var(--hl-orange); }
+/* fejlesztői oldal: öt összesítő egy sorban (keskenyebb kijelzőn 3, telefonon 2 oszlop, az ötödik teljes szélességű) */
+.grid.kp5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1280px) { .grid.kp5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 980px) { .grid.kp5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid.kp5 > :nth-child(5) { grid-column: 1 / -1; } }
 .kpi .v { font-family: var(--font-display); font-weight: 700; font-size: 2.75rem; line-height: 1; letter-spacing: -.03em; }
 .kpi .l { font-weight: 700; font-size: .9375rem; margin-top: 10px; }
 .kpi .d { font-size: .8125rem; margin-top: 2px; font-weight: 500; opacity: .8; }

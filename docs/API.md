@@ -13,6 +13,7 @@ Alap cím: a szerver címe, pl. `https://fecnify.hu` (fejlesztéskor `http://10.
 | `X-KP` | minden nem GET kérésnél (POST, PUT, DELETE) | `1` (e nélkül `400 Érvénytelen kérés`) |
 | `Content-Type` | ha van törzs | `application/json` |
 | `X-KP-Client` | a belépő kéréseknél (amikor még nincs token) | `mobile` |
+| `X-KP-App` | az androidos appból **minden** kérésnél (a fejlesztői statisztikához: hányan és melyik verzióval használják) | `android/<versionName>`, pl. `android/2.6` vagy `android/2.7-pre1` |
 | `Authorization` | belépés után minden kérésnél | `Bearer <token>` |
 | `Accept-Encoding` | ajánlott | `gzip` (a nagy JSON-válaszok tömörítve jönnek) |
 
@@ -82,6 +83,18 @@ mindig van benne. Az `error` szöveg mehet egyenesen a felhasználónak.
 | `POST /api/auth/demo` | `{"keep", "terms"}` | teszt fiók véletlen adatokkal |
 | `GET /api/auth/link/start` | – | böngészős KRÉTA-belépés: `{url, pid, redirectUri}`. Nyisd meg az `url`-t WebView-ban. Amikor a WebView a `redirectUri`-ra lépne, fogd el a címet |
 | `POST /api/auth/link/finish` | `{"pid", "url", "inst", "keep", "terms"}` | az elfogott teljes cím (benne `?code=...`) és a `link/start`-ból kapott `pid` |
+
+### Belépés, ha az app maga éri el a KRÉTA-t
+
+Ha az app a KRÉTA-adatokat közvetlenül a KRÉTA-tól kéri, és a szerverrel csak az adatbázisos dolgok miatt beszél
+(beállítások, közös felírás, közlemény, üzenetküldés):
+
+| | Törzs | |
+|---|---|---|
+| `POST /api/auth/kreta/token` | `{"accessToken", "keep", "terms"}` | belépés az app saját KRÉTA hozzáférési tokenjével. A szerver két KRÉTA-hívással ellenőrzi (adatlap, heti órarend), eltárolja a nevet és az órarendet (ebből jön az osztály és a csoportok), de a tokent nem tárolja. A kapott munkamenetben nincs KRÉTA-token: `me.user.kreta` hamis, és a `/api/data/` végpontok csak tárolt adatot adnának |
+| `POST /api/auth/kreta/sync` | `{"accessToken"}` | belépés után: a név, az osztály és a csoportok frissítése (naponta, vagy ha változott az órarend). A token csak ugyanahhoz a diákhoz tartozhat (különben 403 `mismatch`). Legfeljebb 30-szor óránként |
+
+Hibák: 400/401 `token` (érvénytelen, lejárt, vagy a KRÉTA nem fogadta el), 502 (a KRÉTA nem elérhető).
 
 ### Fiók
 

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 import zlib
@@ -136,6 +137,7 @@ def begin_session(user_id, keep, tokens=None):
     if tokens:
         sess.update(token_fields(tokens))
     g.sess, g.sess_dirty, g.sess_end = sess, True, False
+    note_android(user_id)
     return sess
 
 
@@ -177,6 +179,46 @@ def _bearer():
     """A telefonos app tokenje az Authorization fejlécből, ha van."""
     auth = request.headers.get("Authorization", "")
     return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+
+_ANDROID_RE = re.compile(r"android/([0-9A-Za-z.\-]{1,16})")
+SEEN_EVERY = 600  # az aktivitás-időpontokat legfeljebb ennyi mp-enként írjuk az adatbázisba
+
+
+def android_version():
+    """A telefonos app verziója, ha a kérés onnan jön (X-KP-App: android/2.6), egyébként None."""
+    m = _ANDROID_RE.fullmatch(request.headers.get("X-KP-App", "").strip())
+    return m.group(1) if m else None
+
+
+def note_android(user_id):
+    """Belépéskor: ha az androidos appból jön, feljegyzi (az első androidos használat idejét is)."""
+    ver = android_version()
+    if ver:
+        now = time.time()
+        db.run("UPDATE users SET android_first=COALESCE(android_first, ?), android_seen=?, android_ver=?, last_seen=? WHERE id=?",
+               (now, now, ver, now, user_id))
+
+
+def _touch(row, now):
+    """Az aktivitás feljegyzése: last_seen mindenhonnan; android_seen az appból, web_seen a böngészőből
+    (más, nem böngészős kliens, pl. régi vagy ismeretlen app, egyikbe sem számít)."""
+    sets, args = [], []
+    ver = request.headers.get("X-KP-V", "")[:16]  # a felület verziója (a fejlesztői kiadás-információhoz)
+    ver = ver if ver.isalnum() else ""
+    if now - (row["last_seen"] or 0) > SEEN_EVERY or (ver and ver != row.get("client_ver")):
+        sets += ["last_seen=?", "client_ver=COALESCE(?, client_ver)"]
+        args += [now, ver or None]
+    aver = android_version()
+    if aver:
+        if now - (row.get("android_seen") or 0) > SEEN_EVERY or aver != row.get("android_ver") or not row.get("android_first"):
+            sets += ["android_first=COALESCE(android_first, ?)", "android_seen=?", "android_ver=?"]
+            args += [now, now, aver]
+    elif not _bearer() and now - (row.get("web_seen") or 0) > SEEN_EVERY:
+        sets.append("web_seen=?")
+        args.append(now)
+    if sets:
+        db.run(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*args, row["id"]))
 
 
 def is_mobile():
@@ -243,10 +285,7 @@ def load_session():
         return None
     if row["blocked"]:  # letiltott fiók (a letiltás a számlálót is lépteti, ez csak biztonsági háló)
         return None
-    ver = request.headers.get("X-KP-V", "")[:16]  # a felület verziója (a fejlesztői kiadás-információhoz)
-    ver = ver if ver.isalnum() else ""
-    if now - (row["last_seen"] or 0) > 600 or (ver and ver != row.get("client_ver")):
-        db.run("UPDATE users SET last_seen=?, client_ver=COALESCE(?, client_ver) WHERE id=?", (now, ver or None, row["id"]))
+    _touch(row, now)
     g.sess = sess
     if not sess.get("e") and now - sess.get("w", 0) > RENEW_AFTER:
         session_changed()

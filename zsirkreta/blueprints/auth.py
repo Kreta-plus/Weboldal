@@ -85,6 +85,53 @@ def login():
     return blocked_error(uid) or _start(uid, d, j)
 
 
+# ---- telefonos app: a KRÉTA-t maga éri el, a szerverrel csak az adatbázisos dolgokért (beállítások, közös felírás, …) beszél ----
+@bp.post("/kreta/token")
+def kreta_token_login():
+    """Belépés a telefonos app saját KRÉTA hozzáférési tokenjével. A szerver ellenőrzi a KRÉTA-nál, de nem tárolja:
+    a munkamenetben nincs KRÉTA-token (a /api/data/ végpontok csak a tárolt adatot adnák, az app nem is használja)."""
+    d = request.get_json(silent=True) or {}
+    if not _terms(d):
+        return jsonify(error=TERMS_ERROR, code="terms"), 400
+    key = f"ip:{_client_ip()}"
+    if security.too_many_attempts(key):
+        return jsonify(error="Túl sok próbálkozás, várj pár percet", code="throttle"), 429
+    security.record_attempt(key)
+    try:
+        inst, bodies = kreta.verify_app_token(d.get("accessToken"))
+        uid = kreta.save_user(inst, None, {"access_token": d["accessToken"]})
+    except kreta.KretaError as e:
+        return jsonify(error=e.msg, code=e.code, detail=e.detail), e.status
+    except kreta.ClosedError:
+        return jsonify(error=CLOSED_ERROR, code="closed"), 403
+    security.clear_attempts(key)  # a sikeres belépés nem számít próbálkozásnak (mint a jelszavasnál)
+    if (err := blocked_error(uid)):
+        return err
+    kreta.store_app_data(uid, bodies)
+    return _start(uid, d)
+
+
+@bp.post("/kreta/sync")
+@security.login_required
+def kreta_sync():
+    """A telefonos app naponta (vagy ha az órarend változott) frissíti a nevet és az osztályt/csoportokat a szerveren.
+    A token csak ugyanahhoz a fiókhoz tartozhat, amelyikkel be van lépve."""
+    d = request.get_json(silent=True) or {}
+    key = f"sync:{g.user['id']}"
+    if security.too_many_attempts(key, limit=30, window=3600):
+        return jsonify(error="Túl gyakori frissítés, próbáld később", code="throttle"), 429
+    security.record_attempt(key)
+    try:
+        inst, bodies = kreta.verify_app_token(d.get("accessToken"))
+    except kreta.KretaError as e:
+        return jsonify(error=e.msg, code=e.code, detail=e.detail), e.status
+    claims = kreta.jwt_claims(d["accessToken"])  # ugyanúgy, ahogy a kreta.save_user képzi a fiók kulcsát
+    if f"{claims.get('kreta:institute_code') or inst}:{claims.get('sub')}" != g.user["ukey"]:
+        return jsonify(error="Ez a KRÉTA-token egy másik fiókhoz tartozik", code="mismatch"), 403
+    kreta.store_app_data(g.user["id"], bodies)
+    return jsonify(ok=True)
+
+
 @bp.post("/demo")
 def demo_login():
     """Teszt fiók: minden belépés új, különálló fiók véletlen adatokkal (jelszó és KRÉTA nélkül)."""

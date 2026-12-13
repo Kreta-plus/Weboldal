@@ -528,6 +528,54 @@ def _result(uid, job, r, stale_or):
     return body
 
 
+# ---------- telefonos app: saját KRÉTA-kapcsolat, a szerver csak az adatbázis ----------
+_INST_RE = re.compile(r"[a-z0-9-]{2,40}")
+
+
+def verify_app_token(at):
+    """A telefonos app a KRÉTA-t közvetlenül éri el; a szerverhez a saját hozzáférési tokenjével azonosítja magát.
+    Két KRÉTA-hívással ellenőrizzük (ha a KRÉTA elfogadja a tokent, az aláírása és így a benne lévő azonosító is valódi):
+    az adatlap (a névhez) és a heti órarend (az osztályhoz és a csoportokhoz, a közös felíráshoz).
+    A tokent nem tároljuk el. Visszaad: (inst, {ckey: válasz-szöveg}). Hibánál KretaError."""
+    claims = jwt_claims(at) if isinstance(at, str) and at.count(".") == 2 else {}
+    inst = str(claims.get("kreta:institute_code") or "").lower()
+    if not (_INST_RE.fullmatch(inst) and claims.get("sub")):
+        raise KretaError("Érvénytelen KRÉTA-token", 400, "token")
+    if claims.get("exp") and float(claims["exp"]) < time.time():
+        raise KretaError("Lejárt a KRÉTA-token, újítsd meg, és küldd újra", 401, "token")
+    import datetime as dt
+    mon = dt.date.today() - dt.timedelta(days=dt.date.today().weekday())
+    week = {"datumTol": mon.isoformat(), "datumIg": (mon + dt.timedelta(days=6)).isoformat()}
+    out = {}
+    for what, params in (("tanulo", {}), ("orarend", week)):
+        try:
+            r = _http.get(f"https://{inst}.e-kreta.hu/ellenorzo/V3/{C.ENDPOINTS[what]}", params=params, timeout=15,
+                          headers={"Authorization": f"Bearer {at}", "User-Agent": C.UA})
+        except requests.RequestException as e:
+            raise KretaError("A KRÉTA nem elérhető", 502, "net", str(e)) from e
+        if r.status_code in (401, 403):
+            raise KretaError("A KRÉTA nem fogadta el a tokent", 401, "token")
+        if not r.ok:
+            raise KretaError(f"A KRÉTA {r.status_code} hibát adott", 502, "kreta")
+        try:
+            json.loads(r.text or "null")
+        except ValueError:
+            raise KretaError("A KRÉTA érvénytelen választ adott", 502, "kreta") from None
+        out[what + ("?" + urlencode(sorted(params.items())) if params else "")] = r.text
+    return inst, out
+
+
+def store_app_data(uid, bodies):
+    """Az app által ellenőrzött adatlap és órarend a szerver tárába (a név és a közös felírás tagsága ebből jön)."""
+    _cache_put(uid, bodies)
+    try:
+        nev = json.loads(bodies.get("tanulo") or "{}").get("Nev")
+    except (ValueError, AttributeError):
+        nev = None
+    if nev:
+        db.run("UPDATE users SET name=? WHERE id=?", (nev, uid))
+
+
 def fetch(uid, what, params=None, force=False):
     """Egy adat. Visszaad: {"data":..., "meta":{...}}. Hibánál KretaError."""
     res = fetch_many(uid, [(what, what, params, force)])[what]

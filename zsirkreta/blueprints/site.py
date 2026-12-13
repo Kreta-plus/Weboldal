@@ -54,11 +54,38 @@ def admin_get():
                 "SELECT inst, COUNT(*) AS users, COUNT(*) FILTER (WHERE last_seen>?) AS active7d FROM users WHERE inst<>? GROUP BY inst ORDER BY users DESC, inst LIMIT 10",
                 (now - 7 * 86400, DEMO_INST))],
         },
+        android=_android(now),
         devs=devs,
         system={"env": GLITCHTIP_ENV, "glitchtip": monitoring.enabled, "discordWebhook": discord.enabled(),
                 "devCode": bool(DEV_CODE), "devCodeOff": DEV_CODE_OFF, "demoAllowed": DEMO_ENABLED, "swEnabled": SW_ENABLED},
         release=_release(now),
     )
+
+
+def _android(now):
+    """Az androidos app használata: a diákok (teszt fiók nélkül) az app X-KP-App fejléce alapján."""
+    d7, d30 = now - 7 * 86400, now - 30 * 86400
+    r = db.one("""SELECT COUNT(*) FILTER (WHERE android_first IS NOT NULL) AS users,
+                         COUNT(*) FILTER (WHERE android_first>?) AS new_month,
+                         COUNT(*) FILTER (WHERE android_first>?) AS new_week,
+                         COUNT(*) FILTER (WHERE android_seen>?) AS active24h,
+                         COUNT(*) FILTER (WHERE android_seen>?) AS active7d,
+                         COUNT(*) FILTER (WHERE android_seen>?) AS active30d,
+                         COUNT(*) FILTER (WHERE android_seen>? AND web_seen>?) AS both7d,
+                         COUNT(*) FILTER (WHERE web_seen>?) AS web7d,
+                         COUNT(*) FILTER (WHERE last_seen>?) AS all7d
+                  FROM users WHERE inst<>?""", (d30, d7, now - 86400, d7, d30, d7, d7, d7, d7, DEMO_INST))
+    vers = db.all_("""SELECT android_ver AS v, COUNT(*) AS n, MAX(android_seen) AS seen FROM users
+                      WHERE inst<>? AND android_seen>? AND android_ver IS NOT NULL GROUP BY android_ver""", (DEMO_INST, d30))
+    def key(v):  # „2.10” > „2.9”, és az előzetes kiadás („2.7-pre1”) a „2.7” elé kerül
+        base, _, pre = v.partition("-")
+        return [int(p) if p.isdigit() else -1 for p in base.split(".")], 0 if pre else 1, pre
+    vers = sorted(vers, key=lambda x: key(x["v"]), reverse=True)
+    demo = _count("SELECT COUNT(*) FROM users WHERE inst=? AND android_first IS NOT NULL", DEMO_INST)
+    return {"users": r["users"], "newMonth": r["new_month"], "newWeek": r["new_week"], "active24h": r["active24h"],
+            "active7d": r["active7d"], "active30d": r["active30d"], "both7d": r["both7d"], "only7d": r["active7d"] - r["both7d"],
+            "web7d": r["web7d"], "all7d": r["all7d"], "demo": demo,
+            "versions": [{"ver": x["v"], "users": x["n"], "seen": x["seen"], "latest": i == 0} for i, x in enumerate(vers)]}
 
 
 def _release(now):
@@ -120,7 +147,7 @@ def admin_users():
     if request.args.get("blocked") == "1":
         conds.append("blocked IS NOT NULL")
     where = "WHERE " + " AND ".join(conds) if conds else ""
-    rows = db.all_(f"""SELECT u.id, u.name, u.inst, u.username, u.email, u.admin, u.created, u.last_login, u.last_seen, u.blocked, u.blocked_reason,
+    rows = db.all_(f"""SELECT u.id, u.name, u.inst, u.username, u.email, u.admin, u.created, u.last_login, u.last_seen, u.blocked, u.blocked_reason, u.android_seen, u.android_ver, u.web_seen,
                               (SELECT COUNT(*) FROM shared_items s WHERE s.author_id=u.id) AS shared
                        FROM users u {where} ORDER BY COALESCE(u.last_seen, u.last_login, u.created) DESC LIMIT 50""", args)
     total = _count(f"SELECT COUNT(*) FROM users {where}", *args)
@@ -129,6 +156,7 @@ def admin_users():
         "id": r["id"], "name": r["name"] or "", "inst": r["inst"], "username": r["username"] or "", "email": r["email"] or "",
         "admin": security.is_admin(r), "demo": r["inst"] == DEMO_INST, "created": r["created"], "lastLogin": r["last_login"],
         "lastSeen": r["last_seen"], "shared": r["shared"], "me": r["id"] == me,
+        "androidSeen": r["android_seen"], "androidVer": r["android_ver"] or "", "webSeen": r["web_seen"],
         "blocked": r["blocked"], "blockedReason": r["blocked_reason"] or ""} for r in rows])
 
 
@@ -157,6 +185,7 @@ def admin_user_detail(uid):
         created=r["created"], lastLogin=r["last_login"], lastSeen=r["last_seen"], blocked=r["blocked"], blockedReason=r["blocked_reason"] or "",
         admin=security.is_admin(r), demo=r["inst"] == DEMO_INST, me=r["id"] == g.user["id"],
         emailToken=bool(r["rt_wrap"]), kretaLost=r["kreta_lost"], clientVer=r["client_ver"], uiVersion=release.assets()[1],
+        webSeen=r["web_seen"], androidFirst=r["android_first"], androidSeen=r["android_seen"], androidVer=r["android_ver"] or "",
         shared=_count("SELECT COUNT(*) FROM shared_items WHERE author_id=?", uid),
         prefs={"updated": prefs["updated"], "size": prefs["size"]} if prefs else None,
         cache=[{"key": c["ckey"], "fetchedAt": c["fetched_at"], "size": c["size"]} for c in cache],

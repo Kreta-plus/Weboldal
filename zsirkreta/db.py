@@ -106,6 +106,10 @@ CREATE TABLE IF NOT EXISTS kreta_stats (
 MIGRATIONS = [
     ("users", "kreta_lost", "DOUBLE PRECISION"),  # mióta nincs használható KRÉTA-tokenje (csak tárolt adatot lát); NULL: rendben
     ("users", "client_ver", "TEXT"),              # a felület verziója, amit legutóbb használt (a fejlesztői kiadás-információhoz)
+    ("users", "web_seen", "DOUBLE PRECISION"),    # utoljára a böngészőből (weboldal)
+    ("users", "android_first", "DOUBLE PRECISION"),  # először az androidos appból (X-KP-App: android/<verzió>)
+    ("users", "android_seen", "DOUBLE PRECISION"),   # utoljára az androidos appból
+    ("users", "android_ver", "TEXT"),             # az androidos app verziója, amit legutóbb használt
 ]
 
 # a táblák a függőségeik sorrendjében (mentéshez, átköltöztetéshez)
