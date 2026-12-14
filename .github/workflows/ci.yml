@@ -1,0 +1,100 @@
+# Minden commitnál (és pull requestnél): biztonsági ellenőrzések és az oldal működésének füsttesztje.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    name: Biztonsági ellenőrzés
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # a titokkereső a teljes git-történetet átnézi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Eszközök telepítése
+        run: python -m pip install --upgrade pip bandit pip-audit
+
+      - name: Python kód statikus elemzése (bandit, közepes vagy súlyosabb)
+        run: bandit -r zsirkreta tanar/kreta_tanar -ll -ii
+
+      - name: Függőségek ismert sérülékenységei (pip-audit)
+        run: pip-audit -r requirements.txt --progress-spinner off
+
+      - name: Kiszivárgott titkok keresése (TruffleHog, csak ellenőrzötten élő titkok)
+        run: |
+          docker run --rm -v "$PWD:/repo" trufflesecurity/trufflehog:latest \
+            git file:///repo --only-verified --fail --no-update
+
+      - name: .env és kulcsfájlok nincsenek a repóban
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)\.env$|(^|/)secret\.key$|\.pem$|(^|/)data/' || true)
+          if [ -n "$bad" ]; then echo "Titkos vagy adatfájl a repóban:"; echo "$bad"; exit 1; fi
+
+  test:
+    name: Működés (füstteszt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: fecnify_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      KP_DB_HOST: 127.0.0.1
+      KP_DB_PORT: "5432"
+      KP_DB_NAME: fecnify_ci
+      KP_DB_USER: ci
+      KP_DB_PASSWORD: ci
+      KP_DB_SSLMODE: disable
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Függőségek telepítése
+        run: python -m pip install -r requirements.txt
+
+      - name: Python fájlok lefordíthatók
+        run: python -m compileall -q zsirkreta tanar/kreta_tanar tests
+
+      - name: Felület JS-fájljainak szintaxisa
+        run: |
+          fail=0
+          for f in $(git ls-files 'public/*.js' 'tanar/public/*.js'); do node --check "$f" || fail=1; done
+          exit $fail
+
+      - name: Füstteszt (diák és tanári app, teszt fiókkal)
+        run: python tests/smoke_test.py
