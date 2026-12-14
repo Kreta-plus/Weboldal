@@ -143,7 +143,7 @@ def public():
     s = get()
     status = maintenance_status(s)
     out = {**{k: s[k] for k in PUBLIC}, "maintenance": status == "active", "maintenanceUpcoming": status == "scheduled",
-           "autoRefreshSec": perf.get()["autoRefresh"]}
+           "autoRefreshSec": perf.get()["autoRefresh"], "forceMinAgeSec": perf.get()["forceMinAge"]}
     if announcement_status(s) != "active":  # az ütemezett vagy lejárt közlemény nem megy ki (a felület percenként újrakérdezi)
         out["announcement"] = ""
     return out
