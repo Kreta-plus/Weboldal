@@ -147,4 +147,6 @@ def create_app():
 
     security.purge_expired()
     adminlog.purge()
+    from . import kreta
+    kreta.scrub_stored()  # a régebben eltárolt adatlapokból is kikerülnek a személyes adatok
     return app

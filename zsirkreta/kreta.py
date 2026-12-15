@@ -367,10 +367,47 @@ def _cache_get(uid, ckeys, body=True):
     return {r["ckey"]: r for r in db.all_(f"SELECT {cols} FROM cache WHERE user_id=? AND ckey = ANY(?)", (uid, list(ckeys)))}
 
 
+# Az adatlapból (Sajat/TanuloAdatlap) csak a név és az iskola kell; a többi személyes adatot el sem tároljuk:
+# születési adatok, anyja neve, szülők, lakcím, telefon, e-mail, bankszámla, belső azonosítók és jogosultságok,
+# az iskola rendszermoduljai és testreszabási beállításai.
+PRIVATE_KEYS = ("SzuletesiNev", "SzuletesiDatum", "SzuletesiEv", "SzuletesiHonap", "SzuletesiNap", "SzuletesiHely", "AnyjaNeve",
+                "Gondviselok", "Cimek", "Telefonszam", "EmailCim", "Bankszamla", "IdpUniqueId", "HozzaferesiProfil", "TanevUid")
+PRIVATE_INST_KEYS = ("Rendszermodulok", "TestreszabasBeallitasok")
+
+
+def scrub_tanulo(body):
+    """Az adatlap szövege a fenti személyes adatok nélkül (ha nem értelmezhető JSON, változatlan)."""
+    try:
+        d = json.loads(body)
+    except (TypeError, ValueError):
+        return body
+    if not isinstance(d, dict):
+        return body
+    for k in PRIVATE_KEYS:
+        d.pop(k, None)
+    if isinstance(d.get("Intezmeny"), dict):
+        for k in PRIVATE_INST_KEYS:
+            d["Intezmeny"].pop(k, None)
+    return json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+
+
+def scrub_stored():
+    """Indításkor: a korábban eltárolt adatlapokból is kitörli a személyes adatokat (ami már tiszta, azt nem írja újra)."""
+    marks = [f'%"{k}"%' for k in PRIVATE_KEYS + PRIVATE_INST_KEYS]
+    rows = db.all_("SELECT user_id, body FROM cache WHERE ckey='tanulo' AND (" + " OR ".join(["body LIKE ?"] * len(marks)) + ")", marks)
+    for r in rows:
+        clean = scrub_tanulo(r["body"])
+        if clean != r["body"]:
+            db.run("UPDATE cache SET body=? WHERE user_id=? AND ckey='tanulo' AND body=?", (clean, r["user_id"], r["body"]))
+    if rows:
+        print(f"[adatvédelem] {len(rows)} tárolt adatlapból törölve a személyes adatok")
+
+
 def _cache_put(uid, items):
-    """items: {ckey: body}. Visszaad: {ckey: sor}, ahogy eltároltuk."""
+    """items: {ckey: body}. Visszaad: {ckey: sor}, ahogy eltároltuk. Az adatlap a személyes adatok nélkül kerül be."""
     if not items:
         return {}
+    items = {k: scrub_tanulo(v) if k == "tanulo" else v for k, v in items.items()}
     now = time.time()
     args = [x for ckey, body in items.items() for x in (uid, ckey, body, now)]
     db.run("INSERT INTO cache(user_id,ckey,body,fetched_at) VALUES " + ",".join(["(?,?,?,?)"] * len(items)) +
