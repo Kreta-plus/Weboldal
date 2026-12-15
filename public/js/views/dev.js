@@ -72,21 +72,49 @@ function releaseCard(r, sys) {
 }
 
 // felhasználók: keresés, kiléptetés minden eszközről, törlés (a mentés gombtól függetlenül, azonnal)
-async function usersCard(box, q = "") {
-  const list = box.querySelector(".dev-list"), onlyBlocked = box.querySelector("#ublk")?.checked;
-  list.innerHTML = `<div class="small muted">Betöltés…</div>`;
+const U_FILTERS = [
+  ["inst", "Iskola", [["", "Minden iskola"]]],
+  ["active", "Utoljára aktív", [["", "Bármikor"], ["24h", "24 órán belül"], ["7d", "7 napon belül"], ["30d", "30 napon belül"], ["idle30", "30+ napja nem"], ["idle90", "90+ napja nem"]]],
+  ["joined", "Regisztrált", [["", "Bármikor"], ["24h", "24 órán belül"], ["7d", "7 napon belül"], ["30d", "30 napon belül"]]],
+  ["kind", "Fiók", [["", "Mind"], ["real", "Valódi (KRÉTA)"], ["demo", "🧪 Teszt"], ["email", "✉️ E-mailes belépés"], ["admin", "🧑‍💻 Fejlesztő"], ["blocked", "⛔ Letiltott"], ["lost", "⚠️ Nincs KRÉTA-kapcsolat"]]],
+  ["platform", "Eszköz", [["", "Mind"], ["android", "🤖 Androidos app"], ["web", "🌐 Weboldal"], ["both", "Mindkettő"], ["webonly", "Csak weboldal"]]],
+  ["sort", "Rendezés", [["active", "Legutóbb aktív"], ["inactive", "Legrégebben aktív"], ["new", "Legújabb fiók"], ["old", "Legrégebbi fiók"], ["name", "Név"], ["shared", "Legtöbb közös felírás"]]],
+];
+const UF_OPEN = "kp-dev-filters-open"; // nyitva vagy összecsukva legyen a szűrősáv (a böngésző megjegyzi)
+const userFilters = () => `<details class="dev-fbox" ${localStorage.getItem(UF_OPEN) === "1" ? "open" : ""}><summary>Szűrők és rendezés <span class="chip dev-fcount" hidden></span></summary>
+    <div class="dev-filters">${U_FILTERS.map(([k, l, opts]) => `<label class="small muted">${l}<select class="input" data-uf="${k}">${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label>`).join("")}
+    <button type="button" class="btn sm" id="ufreset">Szűrők törlése</button></div></details>`;
+let uSchools = null; // az iskolák listája (az első betöltéskor jön a szerverről)
+
+async function usersCard(box, q = box.querySelector("input[type=search]")?.value.trim() || "", limit = 50) {
+  const list = box.querySelector(".dev-list");
+  const f = Object.fromEntries([...box.querySelectorAll("[data-uf]")].map((s) => [s.dataset.uf, s.value]).filter(([, v]) => v));
+  const filtered = Object.keys(f).some((k) => k !== "sort");
+  const nActive = Object.keys(f).filter((k) => k !== "sort").length, fc = box.querySelector(".dev-fcount");
+  if (fc) { fc.hidden = !nActive; fc.textContent = `${nActive} aktív`; }
+  if (limit === 50) list.innerHTML = `<div class="small muted">Betöltés…</div>`;
   let r;
-  try { r = await get(`/api/site/admin/users?q=${encodeURIComponent(q)}${onlyBlocked ? "&blocked=1" : ""}`); } catch (e) { list.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
-  box.querySelector(".dev-total").textContent = q || onlyBlocked ? `${r.total} találat` : `${r.total} fiók, a legutóbb aktívak`;
+  const qs = new URLSearchParams({ q, ...f, limit, ...(uSchools ? {} : { schools: 1 }) });
+  try { r = await get(`/api/site/admin/users?${qs}`); } catch (e) { list.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (r.schools) {
+    uSchools = r.schools;
+    const sel = box.querySelector('[data-uf="inst"]'), cur = sel.value;
+    sel.innerHTML = `<option value="">Minden iskola (${uSchools.length})</option>` + uSchools.map((x) => `<option value="${esc(x.inst)}">${esc(x.name ? `${x.name} · ${x.inst}` : x.inst)} (${x.n})</option>`).join("");
+    sel.value = cur;
+  }
+  const schoolName = Object.fromEntries((uSchools || []).map((x) => [x.inst, x.name]));
+  box.querySelector(".dev-total").textContent = q || filtered ? `${r.total} találat` : `${r.total} fiók`;
   list.innerHTML = r.users.map((u) => `<div class="item dev-u"><div class="grow"><b>${esc(u.name || (u.demo ? "Teszt fiók" : "Név még nincs betöltve"))}</b>
       ${u.admin ? `<span class="chip">🧑‍💻 fejlesztő</span>` : ""}${u.demo ? `<span class="chip">🧪 teszt</span>` : ""}${u.me ? `<span class="chip ok">te</span>` : ""}${u.blocked ? `<span class="chip bad">⛔ letiltva</span>` : ""}${u.androidSeen ? `<span class="chip" title="Androidos app, utoljára ${ago(u.androidSeen)}">🤖 ${esc(u.androidVer || "android")}</span>` : ""}
-      <div class="small muted">${esc(u.inst)}${u.email ? ` · ✉️ ${esc(u.email)}` : ""} · regisztrált: ${fmtFull(u.created * 1000)}${u.lastSeen ? ` · aktív: ${ago(u.lastSeen)}` : ""}${u.shared ? ` · ${u.shared} közös felírás` : ""}</div>
+      <div class="small muted">${esc(schoolName[u.inst] ? `${schoolName[u.inst]} (${u.inst})` : u.inst)}${u.kretaLost && !u.demo ? ` · <span class="chip bad">nincs KRÉTA-kapcsolat</span>` : ""}${u.email ? ` · ✉️ ${esc(u.email)}` : ""} · regisztrált: ${fmtFull(u.created * 1000)}${u.lastSeen ? ` · aktív: ${ago(u.lastSeen)}` : ""}${u.shared ? ` · ${u.shared} közös felírás` : ""}</div>
       ${u.blocked ? `<div class="small dev-blk">Letiltva ${ago(u.blocked)}${u.blockedReason ? ` · oka: ${esc(u.blockedReason)}` : " · ok nélkül"}</div>` : ""}</div>
       <div class="row" style="gap:6px"><button class="btn sm" data-info="${u.id}" aria-expanded="false">Adatlap</button></div>
       ${u.admin || u.me ? "" : `<div class="row" style="gap:6px">${u.blocked ? `<button class="btn sm" data-unblock="${u.id}">Feloldás</button>`
         : `<button class="btn sm" data-out="${u.id}" title="Minden eszközön kilépteti; újra be tud lépni">Kiléptetés</button>
         <button class="btn sm" data-block="${u.id}" data-name="${esc(u.name || u.inst)}" title="Kilépteti, és amíg fel nem oldod, nem tud belépni">Letiltás</button>`}
         <button class="btn sm danger" data-del="${u.id}" data-name="${esc(u.name || u.inst)}">Törlés</button></div>`}</div>`).join("") || `<div class="empty">Nincs találat.</div>`;
+  if (r.total > r.users.length) list.insertAdjacentHTML("beforeend", `<button class="btn sm" id="umore" style="margin:10px auto;display:block">Továbbiak (${r.users.length} / ${r.total})</button>`);
+  list.querySelector("#umore")?.addEventListener("click", () => usersCard(box, q, limit + 100));
   list.querySelectorAll("[data-info]").forEach((b) => (b.onclick = () => userInfo(b)));
   list.querySelectorAll("[data-out]").forEach((b) => (b.onclick = async () => {
     try { await post(`/api/site/admin/users/${b.dataset.out}/logout`); toast("Kiléptetve minden eszközről"); b.disabled = true; refreshLog(); } catch (e) { toast(e.message); }
@@ -381,7 +409,7 @@ export async function render(root) {
 
   <div ${blk("kreta")} id="devkreta"></div>
   <div ${blk("users")}><div class="grid dev">
-    ${searchBox("devusers", "👥 Felhasználók", "Név, iskola, e-mail vagy felhasználónév", `<label class="row small" style="gap:6px;margin:-4px 0 10px"><input type="checkbox" id="ublk"> csak a letiltottak</label>`)}
+    ${searchBox("devusers", "👥 Felhasználók", "Név, iskola, e-mail vagy felhasználónév", userFilters())}
   </div></div>
   <div ${blk("shared")}><div class="grid dev">
     ${searchBox("devshared", "📝 Közös felírások", "Iskola, osztály, csoport, tantárgy, szöveg vagy felíró")}
@@ -449,7 +477,9 @@ export async function render(root) {
     const box = $(id), inp = box.querySelector("input");
     box.querySelector("form").onsubmit = (e) => { e.preventDefault(); load(box, inp.value.trim()); };
   }
-  $("#ublk").onchange = () => usersCard($("#devusers"), $("#devusers input[type=search]").value.trim());
+  $("#devusers").querySelectorAll("[data-uf]").forEach((s) => (s.onchange = () => usersCard($("#devusers"))));
+  $("#devusers .dev-fbox").ontoggle = (e) => localStorage.setItem(UF_OPEN, e.target.open ? "1" : "0");
+  $("#ufreset").onclick = () => { $("#devusers").querySelectorAll("[data-uf]").forEach((s) => (s.selectedIndex = 0)); usersCard($("#devusers")); };
   refreshLog = () => logCard($("#devlog"));
   $("#lact").onchange = $("#lwho").onchange = refreshLog;
   $("#bk").addEventListener("click", () => setTimeout(refreshLog, 1500));

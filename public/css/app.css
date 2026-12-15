@@ -426,6 +426,17 @@ svg.chart .grid { stroke: var(--border); stroke-width: 1; }
 /* fejlesztői oldal: felhasználók, közös felírások (teljes szélességben, görgethető lista) */
 .dev .dev-wide { grid-column: 1 / -1; }
 .dev-search { gap: 8px; margin: 12px 0; }
+.dev-fbox { margin: -4px 0 12px; border: 1px solid var(--border); border-radius: var(--r-inner); }
+.dev-fbox > summary { cursor: pointer; padding: 8px 12px; font-size: .875rem; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; user-select: none; }
+.dev-fbox > summary::-webkit-details-marker { display: none; }
+.dev-fbox > summary::before { content: "▸"; transition: transform .15s; }
+.dev-fbox[open] > summary::before { transform: rotate(90deg); }
+.dev-fbox .dev-fcount { margin-left: auto; }
+.dev-fbox .dev-fcount[hidden] { display: none; }
+.dev-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(135px, 100%), 1fr)); gap: 8px 10px; align-items: end; padding: 2px 12px 12px; }
+.dev-filters label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dev-filters select { padding: 6px 8px; font-size: .875rem; min-width: 0; text-overflow: ellipsis; }
+.dev-filters #ufreset { justify-self: start; }
 .dev-blk { margin-top: 4px; padding: 4px 8px; border-radius: var(--r-inner); background: var(--g1); color: var(--ink); width: fit-content; max-width: 100%; }
 #devlog select { min-width: 0; flex: 1 1 180px; }
 .dev-list { max-height: 520px; overflow-y: auto; }

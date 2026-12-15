@@ -136,26 +136,73 @@ def _like(q):
     return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+# a szűrők: kulcs -> SQL-feltétel (a paraméterek a kérésből csak ezeken a fix értékeken át jutnak be)
+_LAST = "COALESCE(u.last_seen, u.last_login, u.created)"
+_ACTIVE = {"24h": (f"{_LAST} > ?", 86400), "7d": (f"{_LAST} > ?", 7 * 86400), "30d": (f"{_LAST} > ?", 30 * 86400),
+           "idle30": (f"{_LAST} <= ?", 30 * 86400), "idle90": (f"{_LAST} <= ?", 90 * 86400)}
+_JOINED = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+_KIND = {"real": ("u.inst <> ?", True), "demo": ("u.inst = ?", True), "email": ("u.email IS NOT NULL", False),
+         "admin": ("u.admin = 1", False), "blocked": ("u.blocked IS NOT NULL", False), "lost": ("u.kreta_lost IS NOT NULL", False)}
+_PLATFORM = {"android": "u.android_seen IS NOT NULL", "web": "u.web_seen IS NOT NULL",
+             "both": "u.android_seen IS NOT NULL AND u.web_seen IS NOT NULL", "webonly": "u.android_seen IS NULL"}
+_SORT = {"active": f"{_LAST} DESC", "new": "u.created DESC", "old": "u.created ASC", "name": "u.name ASC NULLS LAST, u.id",
+         "shared": "shared DESC, u.id", "inactive": f"{_LAST} ASC"}
+
+
+def _schools():
+    """Az iskolák a szűrőhöz: kód, név (valamelyik diák tárolt adatlapjáról) és a fiókok száma, a legtöbb fiókkal kezdve."""
+    counts = db.all_("SELECT inst, COUNT(*) AS n FROM users GROUP BY inst ORDER BY n DESC, inst")
+    names = {}
+    for r in db.all_("""SELECT DISTINCT ON (u.inst) u.inst, c.body FROM users u JOIN cache c ON c.user_id=u.id AND c.ckey='tanulo'
+                        ORDER BY u.inst, c.fetched_at DESC"""):
+        try:
+            d = json.loads(r["body"])
+            names[r["inst"]] = ((d.get("Intezmeny") or {}).get("RovidNev") or d.get("IntezmenyNev") or "")[:80]
+        except (ValueError, AttributeError, TypeError):
+            pass
+    return [{"inst": r["inst"], "name": "Teszt fiókok" if r["inst"] == DEMO_INST else names.get(r["inst"], ""), "n": r["n"]} for r in counts]
+
+
 @bp.get("/admin/users")
 @security.admin_required
 def admin_users():
-    q = (request.args.get("q") or "").strip()[:80]
+    a, now = request.args, time.time()
+    q = (a.get("q") or "").strip()[:80]
     conds, args = [], []
     if q:
-        conds.append("(name ILIKE ? ESCAPE '\\' OR inst ILIKE ? ESCAPE '\\' OR email ILIKE ? ESCAPE '\\' OR username ILIKE ? ESCAPE '\\')")
-        args = [_like(q)] * 4
-    if request.args.get("blocked") == "1":
-        conds.append("blocked IS NOT NULL")
+        conds.append("(u.name ILIKE ? ESCAPE '\\' OR u.inst ILIKE ? ESCAPE '\\' OR u.email ILIKE ? ESCAPE '\\' OR u.username ILIKE ? ESCAPE '\\')")
+        args += [_like(q)] * 4
+    if a.get("blocked") == "1":  # régi felület
+        conds.append("u.blocked IS NOT NULL")
+    if a.get("inst"):
+        conds.append("u.inst = ?")
+        args.append(a["inst"][:60])
+    if a.get("active") in _ACTIVE:
+        cond, ago = _ACTIVE[a["active"]]
+        conds.append(cond)
+        args.append(now - ago)
+    if a.get("joined") in _JOINED:
+        conds.append("u.created > ?")
+        args.append(now - _JOINED[a["joined"]])
+    if a.get("kind") in _KIND:
+        cond, demo_arg = _KIND[a["kind"]]
+        conds.append(cond)
+        if demo_arg:
+            args.append(DEMO_INST)
+    if a.get("platform") in _PLATFORM:
+        conds.append(_PLATFORM[a["platform"]])
     where = "WHERE " + " AND ".join(conds) if conds else ""
+    order = _SORT.get(a.get("sort"), _SORT["active"])
+    limit = min(max(a.get("limit", 50, type=int), 1), 500)
     rows = db.all_(f"""SELECT u.id, u.name, u.inst, u.username, u.email, u.admin, u.created, u.last_login, u.last_seen, u.blocked, u.blocked_reason, u.android_seen, u.android_ver, u.web_seen,
-                              (SELECT COUNT(*) FROM shared_items s WHERE s.author_id=u.id) AS shared
-                       FROM users u {where} ORDER BY COALESCE(u.last_seen, u.last_login, u.created) DESC LIMIT 50""", args)
-    total = _count(f"SELECT COUNT(*) FROM users {where}", *args)
+                              u.kreta_lost, (SELECT COUNT(*) FROM shared_items s WHERE s.author_id=u.id) AS shared
+                       FROM users u {where} ORDER BY {order} LIMIT {limit}""", args)
+    total = _count(f"SELECT COUNT(*) FROM users u {where}", *args)
     me = g.user["id"]
-    return jsonify(total=total, users=[{
+    return jsonify(total=total, schools=_schools() if a.get("schools") == "1" else None, users=[{
         "id": r["id"], "name": r["name"] or "", "inst": r["inst"], "username": r["username"] or "", "email": r["email"] or "",
         "admin": security.is_admin(r), "demo": r["inst"] == DEMO_INST, "created": r["created"], "lastLogin": r["last_login"],
-        "lastSeen": r["last_seen"], "shared": r["shared"], "me": r["id"] == me,
+        "lastSeen": r["last_seen"], "shared": r["shared"], "me": r["id"] == me, "kretaLost": r["kreta_lost"],
         "androidSeen": r["android_seen"], "androidVer": r["android_ver"] or "", "webSeen": r["web_seen"],
         "blocked": r["blocked"], "blockedReason": r["blocked_reason"] or ""} for r in rows])
 
