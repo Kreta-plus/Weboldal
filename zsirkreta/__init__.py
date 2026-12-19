@@ -8,7 +8,7 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import adminlog, db, monitoring, release, security, site
+from . import adminlog, db, maintenance, monitoring, release, security, site
 from .config import PUBLIC_DIR, SW_ENABLED, TRUST_PROXY
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -71,6 +71,7 @@ def create_app():
     @app.before_request
     def _guard():
         if request.path.startswith("/api/"):
+            maintenance.tick()  # adatmegőrzés: óránként egyszer (a régi adatok, próbálkozások törlése)
             bad = security.csrf_check()
             if bad or request.path.startswith(open_paths):
                 return bad
@@ -149,4 +150,5 @@ def create_app():
     adminlog.purge()
     from . import kreta
     kreta.scrub_stored()  # a régebben eltárolt adatlapokból is kikerülnek a személyes adatok
+    kreta.hide_usernames()  # a régebben eltárolt felhasználónevek helyére a lenyomatuk kerül
     return app

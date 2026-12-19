@@ -170,8 +170,9 @@ def admin_users():
     q = (a.get("q") or "").strip()[:80]
     conds, args = [], []
     if q:
-        conds.append("(u.name ILIKE ? ESCAPE '\\' OR u.inst ILIKE ? ESCAPE '\\' OR u.email ILIKE ? ESCAPE '\\' OR u.username ILIKE ? ESCAPE '\\')")
-        args += [_like(q)] * 4
+        # a felhasználónevet nem tároljuk, csak a lenyomatát: arra a pontos névvel lehet keresni
+        conds.append("(u.name ILIKE ? ESCAPE '\\' OR u.inst ILIKE ? ESCAPE '\\' OR u.email ILIKE ? ESCAPE '\\' OR u.uname_hash = ?)")
+        args += [_like(q)] * 3 + [security.lookup_hash(q)]
     if a.get("blocked") == "1":  # régi felület
         conds.append("u.blocked IS NOT NULL")
     if a.get("inst"):
@@ -200,7 +201,7 @@ def admin_users():
     total = _count(f"SELECT COUNT(*) FROM users u {where}", *args)
     me = g.user["id"]
     return jsonify(total=total, schools=_schools() if a.get("schools") == "1" else None, users=[{
-        "id": r["id"], "name": r["name"] or "", "inst": r["inst"], "username": r["username"] or "", "email": r["email"] or "",
+        "id": r["id"], "name": r["name"] or "", "inst": r["inst"], "username": "", "email": r["email"] or "",
         "admin": security.is_admin(r), "demo": r["inst"] == DEMO_INST, "created": r["created"], "lastLogin": r["last_login"],
         "lastSeen": r["last_seen"], "shared": r["shared"], "me": r["id"] == me, "kretaLost": r["kreta_lost"],
         "androidSeen": r["android_seen"], "androidVer": r["android_ver"] or "", "webSeen": r["web_seen"],
@@ -228,7 +229,7 @@ def admin_user_detail(uid):
     cache = db.all_("SELECT ckey, fetched_at, LENGTH(body) AS size FROM cache WHERE user_id=? ORDER BY fetched_at DESC", (uid,))
     prefs = db.one("SELECT updated, LENGTH(body) AS size FROM prefs WHERE user_id=?", (uid,))
     return jsonify(
-        id=r["id"], name=r["name"] or "", inst=r["inst"], username=r["username"] or "", email=r["email"] or "",
+        id=r["id"], name=r["name"] or "", inst=r["inst"], username="", usernameHidden=bool(r["uname_hash"]), email=r["email"] or "",
         created=r["created"], lastLogin=r["last_login"], lastSeen=r["last_seen"], blocked=r["blocked"], blockedReason=r["blocked_reason"] or "",
         admin=security.is_admin(r), demo=r["inst"] == DEMO_INST, me=r["id"] == g.user["id"],
         emailToken=bool(r["rt_wrap"]), kretaLost=r["kreta_lost"], clientVer=r["client_ver"], uiVersion=release.assets()[1],

@@ -93,6 +93,11 @@ SESSION_DEFAULT = "365d"
 LOGIN_MAX_ATTEMPTS = 5       # ennyi próbálkozás ...
 LOGIN_WINDOW = 10 * 60       # ... ennyi idő alatt, IP-nként és fiókonként
 
+# --- Adatmegőrzés: inaktív fiókoknál (utolsó használat óta) a tárolt KRÉTA-adat, majd maga a fiók is törlődik. 0 = kikapcsolva ---
+# A tárolt adat törlése után a következő belépéskor a KRÉTA-ból újra letöltődik; a fiók törlésével a beállítások is elvesznek.
+CACHE_KEEP_DAYS = int(os.environ.get("KP_CACHE_KEEP_DAYS", 60))
+ACCOUNT_KEEP_DAYS = int(os.environ.get("KP_ACCOUNT_KEEP_DAYS", 365))
+
 # --- Teszt fiók (véletlen adatokkal, KRÉTA nélkül); KP_DEMO=0-val kikapcsolható ---
 DEMO_ENABLED = os.environ.get("KP_DEMO", "1") != "0"
 

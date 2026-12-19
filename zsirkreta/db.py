@@ -110,6 +110,7 @@ MIGRATIONS = [
     ("users", "android_first", "DOUBLE PRECISION"),  # először az androidos appból (X-KP-App: android/<verzió>)
     ("users", "android_seen", "DOUBLE PRECISION"),   # utoljára az androidos appból
     ("users", "android_ver", "TEXT"),             # az androidos app verziója, amit legutóbb használt
+    ("users", "uname_hash", "TEXT"),              # a KRÉTA-felhasználónév titkos lenyomata (kereséshez); maga a név nincs tárolva
 ]
 
 # a táblák a függőségeik sorrendjében (mentéshez, átköltöztetéshez)

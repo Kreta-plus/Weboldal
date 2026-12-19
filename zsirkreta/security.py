@@ -23,10 +23,11 @@ COOKIE = "kp_sid"
 # A belépő kérések a X-KP-Client: mobile fejléccel kérnek tokent süti helyett. Lásd docs/API.md.
 TOKEN_HEADER = "X-KP-Session"
 _fernet = None
+_key_bytes = b""  # a titkos kulcs (secret.key), a lenyomatokhoz is ebből képzünk kulcsot
 
 
 def _get_fernet():
-    global _fernet
+    global _fernet, _key_bytes
     if _fernet is None:
         if KEY_PATH.exists():
             key = KEY_PATH.read_bytes().strip()
@@ -37,9 +38,16 @@ def _get_fernet():
                 os.chmod(KEY_PATH, 0o600)
             except OSError:
                 pass
-        _fernet = Fernet(key)
+        _fernet, _key_bytes = Fernet(key), key
     return _fernet
 
+
+def lookup_hash(value, label="uname"):
+    """Titkos kulccsal képzett lenyomat (HMAC): ugyanabból a szövegből mindig ugyanaz, de vissza nem fejthető,
+    és a szerver titkos kulcsa nélkül próbálgatással sem. Így pl. a felhasználónév kereshető marad, de nem tároljuk."""
+    _get_fernet()
+    key = hashlib.sha256(b"fecnify-lookup:" + label.encode() + b":" + _key_bytes).digest()
+    return hmac.new(key, str(value).strip().lower().encode(), hashlib.sha256).hexdigest()[:32]
 
 # ---------- az e-mailes belépés jelszava (scrypt, sóval) ----------
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
@@ -147,8 +155,9 @@ def token_fields(j):
     return t
 
 
-def begin_session(user_id, keep, tokens=None):
-    """Új belépés: a válaszban kimegy a süti. keep: a SESSION_CHOICES egyik kulcsa."""
+def begin_session(user_id, keep, tokens=None, kreta=False):
+    """Új belépés: a válaszban kimegy a süti. keep: a SESSION_CHOICES egyik kulcsa.
+    kreta=True: a diák most igazolta magát a KRÉTA-nál (kv: ennek ideje, a jelszókérés alóli kivételhez)."""
     keep = keep if keep in SESSION_CHOICES else SESSION_DEFAULT
     now = int(time.time())
     row = db.one("SELECT gen, ukey, created FROM users WHERE id=?", (user_id,))
@@ -157,6 +166,8 @@ def begin_session(user_id, keep, tokens=None):
         sess["a"] = account_tag(row)
     if tokens:
         sess.update(token_fields(tokens))
+    if kreta or tokens:
+        sess["kv"] = now
     g.sess, g.sess_dirty, g.sess_end = sess, True, False
     note_android(user_id)
     return sess
@@ -317,8 +328,21 @@ def load_session():
     return row
 
 
+ATTEMPTS_KEEP = 86400  # a próbálkozások (a leghosszabb korlát is legfeljebb 1 órás) ennyi idő után törlődnek
+_AKEY_RE = r"^[a-z]+#[0-9a-f]{32}$"
+
+
 def purge_expired():
-    db.run("DELETE FROM attempts WHERE ts < ?", (time.time() - 3600,))
+    """A régi próbálkozások törlése, és a régi formátumú (IP-címet, felhasználónevet nyíltan tartalmazó) kulcsoké."""
+    db.run("DELETE FROM attempts WHERE ts < ? OR akey !~ ?", (time.time() - ATTEMPTS_KEEP, _AKEY_RE))
+
+
+def _ak(k):
+    """A próbálkozás kulcsa tárolásra: a fajtája (pl. ip, em, u) olvasható marad, a többi (IP-cím, e-mail, felhasználónév)
+    csak titkos lenyomatként kerül az adatbázisba."""
+    kind, _, rest = str(k).partition(":")
+    kind = kind.lower() if kind.isalpha() and len(kind) <= 12 else "x"
+    return f"{kind}#{lookup_hash(rest, 'attempt')}"
 
 
 def login_required(fn):
@@ -356,7 +380,7 @@ def admin_required(fn):
 def too_many_attempts(*keys, limit=LOGIN_MAX_ATTEMPTS, window=LOGIN_WINDOW):
     since = time.time() - window
     for k in keys:
-        n = db.one("SELECT COUNT(*) AS n FROM attempts WHERE akey=? AND ts>?", (k, since))["n"]
+        n = db.one("SELECT COUNT(*) AS n FROM attempts WHERE akey=? AND ts>?", (_ak(k), since))["n"]
         if n >= limit:
             return True
     return False
@@ -365,12 +389,12 @@ def too_many_attempts(*keys, limit=LOGIN_MAX_ATTEMPTS, window=LOGIN_WINDOW):
 def record_attempt(*keys):
     now = time.time()
     for k in keys:
-        db.run("INSERT INTO attempts(akey,ts) VALUES(?,?)", (k, now))
+        db.run("INSERT INTO attempts(akey,ts) VALUES(?,?)", (_ak(k), now))
 
 
 def clear_attempts(*keys):
     for k in keys:
-        db.run("DELETE FROM attempts WHERE akey=?", (k,))
+        db.run("DELETE FROM attempts WHERE akey=?", (_ak(k),))
 
 
 # ---------- CSRF: csak saját oldalról jöhet módosító kérés ----------
@@ -383,3 +407,39 @@ def csrf_check():
     if origin and origin.split("://", 1)[-1] != request.host:
         return jsonify(error="Érvénytelen eredet"), 403
     return None
+
+
+# ---------- érzékeny fiókváltoztatások: a jelenlegi jelszó kell (vagy egy friss KRÉTA-belépés) ----------
+REAUTH_FRESH = 15 * 60  # ennyi ideig egy KRÉTA-belépés (vagy a telefonos app KRÉTA-ellenőrzése) kiváltja a jelszót
+
+
+def reauth_error(row, d):
+    """E-mail csere, jelszócsere, leválasztás, fióktörlés előtt. Visszaad: hibaválasz vagy None (mehet).
+    Jelszó nélküli fióknál nincs mit kérni (a KRÉTA-belépés a bizonyíték); jelszavasnál a jelenlegi jelszó kell,
+    kivéve ha a diák az elmúlt 15 percben a KRÉTA-val lépett be: így az elfelejtett jelszó is lecserélhető."""
+    if not row["pw_hash"]:
+        return None
+    sess = current() or {}
+    if time.time() - float(sess.get("kv") or 0) < REAUTH_FRESH:
+        return None
+    cur = d.get("current") if isinstance(d.get("current"), str) else ""
+    key = f"reauth:{row['id']}"
+    if too_many_attempts(key):
+        return jsonify(error="Túl sok próbálkozás, várj pár percet", code="throttle"), 429
+    if cur and check_pw(cur, row["pw_hash"]):
+        clear_attempts(key)
+        return None
+    if cur:
+        record_attempt(key)
+    return jsonify(error="Hibás jelszó" if cur else "Ehhez add meg a jelenlegi jelszavad",
+                   code="reauth", hint="Ha elfelejtetted, lépj be a KRÉTA-val, és utána 15 percig jelszó nélkül is módosíthatod."), 403
+
+
+def logout_others(uid):
+    """Minden más eszközön kiléptet (a számláló nő), ez a munkamenet viszont érvényes marad."""
+    db.run("UPDATE users SET gen=gen+1 WHERE id=?", (uid,))
+    row = db.one("SELECT gen FROM users WHERE id=?", (uid,))
+    sess = current()
+    if row and sess:
+        sess["g"] = row["gen"]
+        session_changed()

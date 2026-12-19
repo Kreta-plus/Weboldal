@@ -1,5 +1,5 @@
 import { S as ST, savePrefs, allSubjects, subjName, PALETTES, loadShared, clearSnap } from "../state.js";
-import { post, put } from "../api.js";
+import { get, post, put } from "../api.js";
 import { esc, toast, iso, fmtFull, fmtTime } from "../util.js";
 import { randomDisclaimer } from "../funny.js";
 import { TRANSITIONS, preview } from "../transition.js";
@@ -161,6 +161,7 @@ export async function render(root) {
         `<button class="btn primary" id="kretalogin">Belépés a KRÉTA-ban</button>`) : ""}
       ${row("Kilépés", "Mindenhonnan: minden eszközön kiléptet, pl. ha egy közös gépen bent maradtál.", `<div class="row wrap"><button class="btn" id="lo">Kilépés</button><button class="btn" id="loa">Kilépés mindenhonnan</button></div>`)}
       ${row("Általános Szerződési Feltételek", "", `<a class="btn" href="/aszf" target="_blank" rel="noopener">Megnyitás</a>`)}
+      ${row("Tárolt adataim", "Letöltheted egy fájlban mindazt, amit a fiókodról tárolunk: a fiók adatait, a beállításaidat, a letöltött KRÉTA-adatokat és a közös felírásaidat." + retentionText(u.retention), `<button class="btn" id="mydata">Adataim letöltése</button>`)}
       ${row("Fiók törlése", "Törli a fiókodat és minden mentett adatot (beállítások, nevek, saját házik). Nem vonható vissza.", `<button class="btn danger" id="del">Fiók és adatok törlése</button>`)}`)}
 
     ${sec("dev", `<h3>Fejlesztői eszközök</h3>
@@ -282,7 +283,7 @@ export async function render(root) {
   root.querySelector("#emdel")?.addEventListener("click", async () => {
     if (!confirm(`Leválasztod a(z) ${u.email} címet? Utána csak KRÉTA-belépéssel tudsz belépni.`)) return;
     try {
-      await post("/api/auth/email/remove");
+      if ((await withPassword((x) => post("/api/auth/email/remove", x), "E-mail cím leválasztása")) === null) return;
       const wasAdmin = u.admin;
       Object.assign(ST.user, { email: null, admin: false });
       toast("E-mail cím leválasztva");
@@ -296,14 +297,15 @@ export async function render(root) {
     if (pw !== root.querySelector("#empw2").value) return show("A két jelszó nem egyezik.");
     const hadEmail = !!u.email, wasAdmin = !!u.admin; // az u maga a ST.user, a mentés felülírja
     try {
-      const r = await post("/api/auth/email", { email: root.querySelector("#emaddr").value, pass: pw, devCode: emcode.hidden ? undefined : emcode.value });
+      const r = await withPassword((x) => post("/api/auth/email", { email: root.querySelector("#emaddr").value, pass: pw, devCode: emcode.hidden ? undefined : emcode.value, ...x }), "Jelszó módosítása");
+      if (r === null) return;
       Object.assign(ST.user, { email: r.email, admin: r.admin });
       if (r.admin && !wasAdmin) { // a menübe is be kell kerülnie a Fejlesztő oldalnak: újratöltjük, és rögtön az nyílik meg
         toast("Fejlesztői fiók kész, megnyílik a fejlesztői oldal");
         setTimeout(() => { location.hash = "dev"; location.reload(); }, 900);
         return;
       }
-      toast((hadEmail ? "Jelszó módosítva" : "E-mail cím csatolva, mostantól ezzel is beléphetsz") + (r.kreta ? "" : ". A KRÉTA-adatokhoz egyszer lépj be a KRÉTA-val is."));
+      toast((hadEmail ? "Jelszó módosítva, a többi eszközön kiléptél" : "E-mail cím csatolva, mostantól ezzel is beléphetsz") + (r.kreta ? "" : ". A KRÉTA-adatokhoz egyszer lépj be a KRÉTA-val is."));
       render(root);
     } catch (ex) {
       if (ex.code === "devcode") { emcode.hidden = false; emcode.focus(); }
@@ -313,7 +315,25 @@ export async function render(root) {
   const out = (url) => async () => { await post(url); clearSnap(); location.reload(); };
   root.querySelector("#lo").onclick = out("/api/auth/logout");
   root.querySelector("#loa").onclick = out("/api/auth/logout-all");
-  root.querySelector("#del").onclick = () => { if (confirm("Biztosan törlöd a fiókodat és az összes mentett adatot (beállítások, nevek)?")) out("/api/auth/account/delete")(); };
+  root.querySelector("#del").onclick = async () => {
+    if (!confirm("Biztosan törlöd a fiókodat és az összes mentett adatot (beállítások, nevek)?")) return;
+    try {
+      if ((await withPassword((x) => post("/api/auth/account/delete", x), "Fiók törlése")) === null) return;
+      clearSnap(); location.reload();
+    } catch (e) { toast(e.message); }
+  };
+  root.querySelector("#mydata").onclick = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const data = await get("/api/auth/export");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      a.download = `fecnify-adataim-${iso(new Date())}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch (ex) { toast(ex.message); } finally { b.disabled = false; }
+  };
 }
 
 // ---------- értesítések ----------
@@ -355,4 +375,45 @@ function bindNotify(root, p) {
   root.querySelectorAll(".nk").forEach((c) => (c.onchange = () => savePrefs({ notifyKinds: [...root.querySelectorAll(".nk:checked")].map((x) => x.dataset.k) })));
   root.querySelector("#ntest").onclick = () => N.show("Új jegy: 5 Matematika", { body: "Ez csak egy próba értesítés a Fecnify-tól. 🎉", tag: "test", view: "settings" })
     .catch((e) => toast("Nem sikerült: " + e.message));
+}
+
+// Érzékeny fiókváltoztatás (jelszócsere, leválasztás, törlés): ha a szerver a jelenlegi jelszót kéri, bekéri, és újrapróbálja.
+// Mégsem esetén null-t ad vissza; más hibánál továbbdobja.
+async function withPassword(send, title) {
+  let extra = {};
+  for (;;) {
+    try { return await send(extra); } catch (e) {
+      if (e.code !== "reauth") throw e;
+      const pw = await askPassword(title, e.message, e.hint);
+      if (pw === null) return null;
+      extra = { current: pw };
+    }
+  }
+}
+
+function askPassword(title, msg, hint) {
+  return new Promise((resolve) => {
+    const bg = document.createElement("div");
+    bg.className = "modal-bg";
+    bg.innerHTML = `<form class="card modal" role="dialog" aria-modal="true" aria-labelledby="rp-t" style="max-width:380px">
+      <h3 id="rp-t" style="margin-top:0">${esc(title)}</h3>
+      <div class="small" style="margin-bottom:8px">${esc(msg)}</div>
+      <input class="input" type="password" autocomplete="current-password" placeholder="Jelenlegi jelszó" aria-label="Jelenlegi jelszó" required>
+      ${hint ? `<div class="small muted" style="margin-top:8px">${esc(hint)}</div>` : ""}
+      <div class="row" style="margin-top:12px"><button type="button" class="btn grow" data-x>Mégsem</button><button class="btn primary grow">Tovább</button></div></form>`;
+    const done = (v) => { bg.remove(); document.removeEventListener("keydown", onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") done(null); };
+    document.addEventListener("keydown", onKey);
+    bg.querySelector("[data-x]").onclick = () => done(null);
+    bg.onclick = (e) => { if (e.target === bg) done(null); };
+    bg.querySelector("form").onsubmit = (e) => { e.preventDefault(); done(bg.querySelector("input").value); };
+    document.body.appendChild(bg);
+    bg.querySelector("input").focus();
+  });
+}
+
+function retentionText(r) {
+  if (!r) return "";
+  const parts = [r.cacheDays > 0 && `a tárolt KRÉTA-adatok ${r.cacheDays} nap`, r.accountDays > 0 && `maga a fiók ${r.accountDays} nap`].filter(Boolean);
+  return parts.length ? ` Ha nem használod a fiókot, ${parts.join(", ")} után törlődik.` : "";
 }

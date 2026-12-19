@@ -191,6 +191,21 @@ class ClosedError(Exception):
     """Új fiók most nem hozható létre (a fejlesztői oldalon kikapcsolva)."""
 
 
+def _uname(username):
+    """A KRÉTA-felhasználónév (diákoknál általában az oktatási azonosító) nem kerül az adatbázisba, csak a titkos lenyomata:
+    a fejlesztői oldalon így is rá lehet keresni a pontos névre."""
+    return security.lookup_hash(username) if isinstance(username, str) and username.strip() else None
+
+
+def hide_usernames():
+    """Indításkor: a korábban nyíltan eltárolt felhasználónevek helyére a lenyomatuk kerül."""
+    rows = db.all_("SELECT id, username FROM users WHERE username IS NOT NULL")
+    for r in rows:
+        db.run("UPDATE users SET uname_hash=?, username=NULL WHERE id=? AND username=?", (_uname(r["username"]), r["id"], r["username"]))
+    if rows:
+        print(f"[adatvédelem] {len(rows)} felhasználónév helyére a lenyomata került")
+
+
 def save_user(inst, username, j):
     """A fiók felvétele vagy frissítése. A tokenek nem ide kerülnek, hanem a munkamenet sütijébe.
     Ha az új fiókok fogadása ki van kapcsolva, új fióknál ClosedError."""
@@ -208,13 +223,13 @@ def save_user(inst, username, j):
     row = db.one("SELECT id FROM users WHERE ukey=?", (ukey,))
     if row:
         uid = row["id"]
-        db.run("UPDATE users SET inst=?, username=?, last_login=? WHERE id=?", (inst, username, now, uid))
+        db.run("UPDATE users SET inst=?, username=NULL, uname_hash=COALESCE(?, uname_hash), last_login=? WHERE id=?", (inst, _uname(username), now, uid))
     elif not site.get()["newAccountsEnabled"]:
         raise ClosedError()
     else:
         uid = db.insert(
-            "INSERT INTO users(ukey,inst,username,created,last_login) VALUES(?,?,?,?,?)",
-            (ukey, inst, username, now, now),
+            "INSERT INTO users(ukey,inst,uname_hash,created,last_login) VALUES(?,?,?,?,?)",
+            (ukey, inst, _uname(username), now, now),
         )
     return uid
 

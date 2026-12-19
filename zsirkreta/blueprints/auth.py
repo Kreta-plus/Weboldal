@@ -4,6 +4,7 @@ A munkamenet és a KRÉTA-tokenek a titkosított sütiben vannak (security.py); 
 """
 import base64
 import hmac
+import json
 import os
 import re
 import secrets
@@ -32,12 +33,12 @@ def _terms(d):
     return d.get("terms") is True
 
 
-def _start(uid, d, tokens=None, **extra):
+def _start(uid, d, tokens=None, kreta=False, **extra):
     """Belépés: a süti a kérés végén megy ki (security.save_session), a választott lejárattal.
     KRÉTA-belépésnél, ha ezen az eszközön ugyanez a fiók e-mailes kulccsal (wk) volt belépve, a kulcs megmarad,
     és az új megújító token az adatbázisban is frissül, így az e-mailes belépés újra betölti a KRÉTA-adatokat."""
     prev = security.current() if security.load_session() else None
-    sess = security.begin_session(uid, d.get("keep"), tokens)
+    sess = security.begin_session(uid, d.get("keep"), tokens, kreta=kreta)
     if tokens and prev and prev.get("u") == uid and prev.get("wk") and sess.get("rt"):
         row = db.one("SELECT wrap_salt FROM users WHERE id=? AND pw_hash IS NOT NULL", (uid,))
         if row and row["wrap_salt"]:
@@ -110,7 +111,7 @@ def kreta_token_login():
     if (err := blocked_error(uid)):
         return err
     kreta.store_app_data(uid, bodies)
-    return _start(uid, d)
+    return _start(uid, d, kreta=True)  # a KRÉTA most igazolta a diákot
 
 
 @bp.post("/kreta/sync")
@@ -131,6 +132,10 @@ def kreta_sync():
     if f"{claims.get('kreta:institute_code') or inst}:{claims.get('sub')}" != g.user["ukey"]:
         return jsonify(error="Ez a KRÉTA-token egy másik fiókhoz tartozik", code="mismatch"), 403
     kreta.store_app_data(g.user["id"], bodies)
+    sess = security.current()
+    if sess is not None:  # friss KRÉTA-igazolás: a telefonos appban is módosítható a jelszó a régi nélkül (15 percig)
+        sess["kv"] = int(time.time())
+        security.session_changed()
     return jsonify(ok=True)
 
 
@@ -150,8 +155,8 @@ def demo_login():
     # a régi teszt fiókok törlődnek, kivéve amihez e-mail címet csatoltak (azt meg akarták tartani)
     db.run("DELETE FROM users WHERE inst=? AND created<? AND email IS NULL", (demo.DEMO_INST, now - 7 * 86400))
     uid = db.insert(
-        "INSERT INTO users(ukey,inst,username,name,created,last_login) VALUES(?,?,?,?,?,?)",
-        (f"demo:{secrets.token_hex(8)}", demo.DEMO_INST, "teszt", "Teszt Elek", now, now),
+        "INSERT INTO users(ukey,inst,name,created,last_login) VALUES(?,?,?,?,?)",
+        (f"demo:{secrets.token_hex(8)}", demo.DEMO_INST, "Teszt Elek", now, now),
     )
     return _start(uid, d)
 
@@ -183,7 +188,8 @@ def me():
         loggedIn=True,
         user={"id": row["id"], "inst": row["inst"], "name": row["name"], "needsLogin": not kr and row["inst"] != demo.DEMO_INST,
               "kreta": kr, "email": row["email"], "admin": security.is_admin(row), "created": row["created"],
-              "session": {"created": s["c"], "expires": s["e"] or None, "keep": s["k"]}},
+              "session": {"created": s["c"], "expires": s["e"] or None, "keep": s["k"]},
+              "retention": {"cacheDays": C.CACHE_KEEP_DAYS, "accountDays": C.ACCOUNT_KEEP_DAYS}},
         prefs=prefs.load(row["id"]),  # induláskor ne kelljen külön kérés a beállításokért
     )
 
@@ -246,6 +252,8 @@ def email_set():
         return jsonify(error="Az e-mailes belépés most ki van kapcsolva, ezért e-mail cím sem csatolható.", code="emailoff"), 403
     if not isinstance(pw, str) or not 8 <= len(pw) <= 200:
         return jsonify(error="A jelszó legalább 8 karakter legyen"), 400
+    if (err := security.reauth_error(me, d)):  # meglévő jelszónál a régi jelszó kell (vagy friss KRÉTA-belépés)
+        return err
     if db.one("SELECT 1 FROM users WHERE email=? AND id<>?", (email, me["id"])):
         return jsonify(error="Ez az e-mail cím már egy másik fiókhoz tartozik"), 409
     admin = me["admin"] if email == me["email"] else 0  # a már csatolt saját címnél marad, ami volt
@@ -268,6 +276,8 @@ def email_set():
         db.run("UPDATE users SET email=?, pw_hash=?, admin=?, rt_wrap=NULL, wrap_salt=NULL WHERE id=?", (email, security.hash_pw(pw), admin, me["id"]))
     except db.UniqueViolation:  # közben valaki más csatolta ugyanezt
         return jsonify(error="Ez az e-mail cím már egy másik fiókhoz tartozik"), 409
+    if me["pw_hash"]:  # jelszócsere: a többi eszközön (ahol esetleg a régi jelszóval léptek be) kilépteti
+        security.logout_others(me["id"])
     sess = security.current()
     kreta_ok = bool(sess and sess.get("rt"))
     if kreta_ok:
@@ -279,7 +289,10 @@ def email_set():
 @bp.post("/email/remove")
 @security.login_required
 def email_remove():
+    if (err := security.reauth_error(g.user, request.get_json(silent=True) or {})):
+        return err
     db.run("UPDATE users SET email=NULL, pw_hash=NULL, admin=0, rt_wrap=NULL, wrap_salt=NULL WHERE id=?", (g.user["id"],))
+    security.logout_others(g.user["id"])  # az e-maillel belépett többi eszköz is kilép
     sess = security.current()
     if sess and sess.pop("wk", None):
         security.session_changed()
@@ -304,9 +317,50 @@ def logout_all():
 @bp.post("/account/delete")
 @security.login_required
 def delete_account():
+    if (err := security.reauth_error(g.user, request.get_json(silent=True) or {})):
+        return err
     db.run("DELETE FROM users WHERE id=?", (g.user["id"],))
     security.end_session()
     return jsonify(ok=True)
+
+
+@bp.get("/export")
+@security.login_required
+def export_data():
+    """Adataim letöltése: minden, amit a fiókról tárolunk (a jelszó és a KRÉTA-token csak annyiban, hogy van-e)."""
+    u = g.user
+    key = f"export:{u['id']}"
+    if security.too_many_attempts(key, limit=10, window=3600):
+        return jsonify(error="Óránként legfeljebb 10-szer töltheted le, próbáld később", code="throttle"), 429
+    security.record_attempt(key)
+
+    def parsed(body):
+        try:
+            return json.loads(body)
+        except (TypeError, ValueError):
+            return body
+
+    prefs_row = db.one("SELECT body, updated FROM prefs WHERE user_id=?", (u["id"],))
+    cache = db.all_("SELECT ckey, body, fetched_at FROM cache WHERE user_id=? ORDER BY ckey", (u["id"],))
+    shared_rows = db.all_("SELECT id, inst, scope, target, kind, subject, date, text, author_name, created FROM shared_items WHERE author_id=? ORDER BY created",
+                          (u["id"],))
+    account = {k: u.get(k) for k in ("id", "inst", "name", "email", "created", "last_login", "last_seen", "web_seen",
+                                     "android_first", "android_seen", "android_ver", "client_ver", "blocked", "blocked_reason", "kreta_lost")}
+    account.update(admin=security.is_admin(u), password_set=bool(u["pw_hash"]), kreta_token_saved_for_email_login=bool(u.get("rt_wrap")),
+                   kreta_username_stored=False, kreta_username_fingerprint_stored=bool(u.get("uname_hash")))
+    return jsonify(
+        format="fecnify-adataim", version=1, exported=time.time(),
+        notes=[
+            "Ez minden, amit a Fecnify a fiókodról tárol. A jelszavadat csak visszafejthetetlen lenyomatként tároljuk,"
+            " a KRÉTA-felhasználóneved csak titkos lenyomatként, a KRÉTA-tokent pedig a jelszavaddal titkosítva (ha e-mailes belépést használsz).",
+            f"A tárolt KRÉTA-adatok {C.CACHE_KEEP_DAYS} nap, a fiók {C.ACCOUNT_KEEP_DAYS} nap használaton kívül után törlődik (0 = soha).",
+            "A Beállítások → Fiók és adatok → Fiók törlése mindezt azonnal törli.",
+        ],
+        account=account,
+        prefs={"updated": prefs_row["updated"], "data": parsed(prefs_row["body"])} if prefs_row else None,
+        kreta_data=[{"key": c["ckey"], "fetched": c["fetched_at"], "data": parsed(c["body"])} for c in cache],
+        shared_items=[dict(r) for r in shared_rows],
+    )
 
 
 # ---- tartalék: belépés a KRÉTA böngészős oldalán, a végső cím beillesztésével ----

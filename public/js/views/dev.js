@@ -149,7 +149,7 @@ async function userInfo(btn) {
   const kreta = u.demo ? "teszt fiók (nincs KRÉTA)" : u.kretaLost ? `<span class="chip bad">nincs, tárolt adatot lát</span> ${ago(u.kretaLost)} óta` : `<span class="chip ok">rendben</span>`;
   const ver = !u.clientVer ? "ismeretlen (régi felület vagy még nem járt itt)" : u.clientVer === u.uiVersion ? `${esc(u.clientVer)} <span class="chip ok">a legújabb</span>` : `${esc(u.clientVer)} <span class="chip warn">régebbi</span>`;
   box.innerHTML = `<div class="dev-kvs">
-      ${kv("Felhasználónév", esc(u.username || "–"))}${kv("Iskola", esc(u.inst))}
+      ${kv("Felhasználónév", u.usernameHidden ? "nem tároljuk (a pontos névre kereshető)" : esc(u.username || "–"))}${kv("Iskola", esc(u.inst))}
       ${kv("Regisztrált", when(u.created))}${kv("Utolsó belépés", when(u.lastLogin))}${kv("Utoljára aktív", when(u.lastSeen))}
       ${kv("KRÉTA-kapcsolat", kreta)}
       ${kv("E-mailes belépés", u.email ? `${esc(u.email)}${u.emailToken ? " · KRÉTA-token mentve" : " · KRÉTA-token nélkül"}` : "nincs")}
@@ -409,7 +409,7 @@ export async function render(root) {
 
   <div ${blk("kreta")} id="devkreta"></div>
   <div ${blk("users")}><div class="grid dev">
-    ${searchBox("devusers", "👥 Felhasználók", "Név, iskola, e-mail vagy felhasználónév", userFilters())}
+    ${searchBox("devusers", "👥 Felhasználók", "Név, iskola, e-mail vagy pontos felhasználónév", userFilters())}
   </div></div>
   <div ${blk("shared")}><div class="grid dev">
     ${searchBox("devshared", "📝 Közös felírások", "Iskola, osztály, csoport, tantárgy, szöveg vagy felíró")}

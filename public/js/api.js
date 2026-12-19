@@ -15,7 +15,7 @@ export async function api(method, path, body) {
   let j = {};
   try { j = await r.json(); } catch {}
   if (!r.ok) {
-    const err = Object.assign(new Error(j.error || `Hiba (${r.status})`), { status: r.status, code: j.code, detail: j.detail });
+    const err = Object.assign(new Error(j.error || `Hiba (${r.status})`), { status: r.status, code: j.code, detail: j.detail, hint: j.hint });
     // csak a saját belépés (süti) érvénytelensége léptet ki; a KRÉTA-kapcsolat hibája soha
     if (r.status === 401 && j.code === "auth") window.dispatchEvent(new CustomEvent("kp:auth", { detail: j.code }));
     if (r.status === 503 && j.code === "maintenance") window.dispatchEvent(new CustomEvent("kp:maintenance", { detail: j.error }));
